@@ -13,9 +13,9 @@ const ref = { host, owner, repo, number: Number(number) }
 const main = fileURLToPath(new URL('../src/main.ts', import.meta.url))
 
 Effect.gen(function* () {
-  // PROBE_BAT=C:\\…\\pr-review-host.bat starts the host the way Windows browsers do (through wsl.exe).
-  const bat = process.env.PROBE_BAT
-  const child = bat ? spawn('cmd.exe', ['/c', bat], { stdio: ['pipe', 'pipe', 'inherit'] }) : spawn(process.execPath, [main, 'host'], { stdio: ['pipe', 'pipe', 'inherit'] })
+  // PROBE_LAUNCHER=C:\\…\\pr-review-host.exe starts the host the way Windows browsers do (through wsl.exe).
+  const launcher = process.env.PROBE_LAUNCHER
+  const child = launcher ? spawn('cmd.exe', ['/d', '/c', launcher], { stdio: ['pipe', 'pipe', 'inherit'] }) : spawn(process.execPath, [main, 'host'], { stdio: ['pipe', 'pipe', 'inherit'] })
   child.on('exit', (code, sig) => console.log('host exited', code, sig))
   child.stdin.on('error', (e) => console.log('stdin error', e.message))
   yield* Effect.addFinalizer(() => Effect.sync(() => child.kill()))

@@ -59,7 +59,7 @@ Open the add-on's preferences. The extension keeps the settings in its own stora
 
 ### WSL
 
-Run everything inside WSL and use the Windows browser. `install` notices WSL and writes a `.bat` launcher and one manifest per browser under `%LOCALAPPDATA%\pr-review`, registered through `reg.exe` (`HKCU\Software\Mozilla\NativeMessagingHosts` and `HKCU\Software\Google\Chrome\NativeMessagingHosts`). Windows Firefox loads the add-on most reliably from a Windows path, so copy `.output/firefox-mv2` to `C:\` first.
+Run everything inside WSL and use the Windows browser. `install` notices WSL, compiles a small `.exe` launcher with the `csc.exe` that ships with Windows (some managed machines block `.bat` files), and writes one manifest per browser under `%LOCALAPPDATA%\pr-review`, registered through `reg.exe` (`HKCU\Software\Mozilla\NativeMessagingHosts` and `HKCU\Software\Google\Chrome\NativeMessagingHosts`). Windows Firefox loads the add-on most reliably from a Windows path, so copy `.output/firefox-mv2` to `C:\` first.
 
 ## Use
 

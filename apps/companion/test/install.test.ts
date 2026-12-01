@@ -62,23 +62,27 @@ describe('install', () => {
     ])
   })
 
-  it('WSL writes a bat that runs host through wsl.exe and registry entries for Chrome, Edge and Firefox', () => {
+  it('WSL compiles an exe that runs host through wsl.exe and registers it for Chrome, Edge and Firefox', () => {
     const t = installTargets({
       platform: 'linux',
       home: '/home/u',
       ...launch,
       extensionIds: ['abc'],
-      wsl: { distro: 'Ubuntu', localAppData: { linux: '/mnt/c/Users/u/AppData/Local', windows: 'C:\\Users\\u\\AppData\\Local' } },
+      wsl: { distro: 'Ubuntu', localAppData: { linux: '/mnt/c/Users/u/AppData/Local', windows: 'C:\\Users\\u\\AppData\\Local' }, csc: '/mnt/c/Windows/csc.exe' },
     })
-    const [script, bat, manifest, firefox] = t.files
+    const [script, source, manifest, firefox] = t.files
     assert.strictEqual(script!.content, `#!/bin/sh\nexec '/usr/bin/node' '/repo/apps/companion/src/main.ts' host\n`)
-    assert.strictEqual(bat!.path, '/mnt/c/Users/u/AppData/Local/pr-review/pr-review-host.bat')
-    assert.strictEqual(bat!.content, `@wsl.exe -d Ubuntu -e ${launcher}\r\n`)
+    assert.strictEqual(source!.path, '/mnt/c/Users/u/AppData/Local/pr-review/pr-review-host.cs')
+    assert.include(source!.content, `new ProcessStartInfo("wsl.exe", "-d Ubuntu -e \\"${launcher}\\"")`)
+    assert.deepStrictEqual(t.compile, {
+      command: '/mnt/c/Windows/csc.exe',
+      args: ['/nologo', '/out:C:\\Users\\u\\AppData\\Local\\pr-review\\pr-review-host.exe', 'C:\\Users\\u\\AppData\\Local\\pr-review\\pr-review-host.cs'],
+    })
     assert.strictEqual(manifest!.path, '/mnt/c/Users/u/AppData/Local/pr-review/pr_review.json')
-    assert.strictEqual(JSON.parse(manifest!.content).path, 'C:\\Users\\u\\AppData\\Local\\pr-review\\pr-review-host.bat')
+    assert.strictEqual(JSON.parse(manifest!.content).path, 'C:\\Users\\u\\AppData\\Local\\pr-review\\pr-review-host.exe')
     assert.strictEqual(firefox!.path, '/mnt/c/Users/u/AppData/Local/pr-review/pr_review.firefox.json')
     assert.deepStrictEqual(JSON.parse(firefox!.content).allowed_extensions, ['pr-review@jorrinkievit'])
-    assert.strictEqual(JSON.parse(firefox!.content).path, 'C:\\Users\\u\\AppData\\Local\\pr-review\\pr-review-host.bat')
+    assert.strictEqual(JSON.parse(firefox!.content).path, 'C:\\Users\\u\\AppData\\Local\\pr-review\\pr-review-host.exe')
     assert.deepStrictEqual(t.registry, [
       { key: 'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\pr_review', value: 'C:\\Users\\u\\AppData\\Local\\pr-review\\pr_review.json' },
       { key: 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\pr_review', value: 'C:\\Users\\u\\AppData\\Local\\pr-review\\pr_review.json' },

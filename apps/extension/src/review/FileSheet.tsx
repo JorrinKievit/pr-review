@@ -1,11 +1,31 @@
 import { useAtomValue } from '@effect/atom-react'
-import type { FileView, PrRef, PrView, Side } from '@pr-review/domain'
+import type { FileView, Finding, FindingStates, PrRef, PrView, Side } from '@pr-review/domain'
 import { AsyncResult } from 'effect/reactivity'
 import { motion } from 'motion/react'
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useMemo, useState } from 'react'
 import { useAtoms } from '../atoms.ts'
 import { Pill, Spinner } from '../ui/index.tsx'
-import { PatchView } from './FileDiffView.tsx'
+import { type FindingAt, PatchView } from './FileDiffView.tsx'
+
+/**
+ * Where the findings sit in this file: each base or head citation of it on the PR in view, and the anchor of a finding
+ * that cites it nowhere else. One bubble per finding and line.
+ */
+export function findingsAt(findings: ReadonlyArray<Finding>, target: { path: string; headSha: string; other?: boolean | undefined }, prNumber: number): FindingAt[] {
+  if (target.other) return []
+  const out: FindingAt[] = []
+  const seen = new Set<string>()
+  const place = (finding: Finding, side: Side, line: number) => {
+    const k = `${finding.id} ${side}:${line}`
+    if (!seen.has(k)) (seen.add(k), out.push({ finding, side, line }))
+  }
+  for (const f of findings) {
+    const cited = f.evidence.filter((e) => (e.ref === 'base' || e.ref === 'head') && e.path === target.path && (e.pr === undefined || e.pr === prNumber))
+    for (const e of cited) place(f, e.ref === 'base' ? 'LEFT' : 'RIGHT', e.line)
+    if (cited.length === 0 && f.anchor?.path === target.path) place(f, 'RIGHT', f.anchor.line)
+  }
+  return out
+}
 
 /** A cited line to open: which file (and its path before the PR moved it), at which commits, and which finding asked for it. */
 export type FileSheetTarget = { path: string; previous?: string | undefined; line: number; side: Side; headSha: string; mergeBase: string; citedBy: string; /** The file belongs to another PR of the stack: shown as is, no comments. */ other?: boolean | undefined }
@@ -17,8 +37,9 @@ export const useFileSheet = () => useContext(FileSheetContext)
  * The cited file in a sheet over the main pane, scrolled to its line, with the PR's changes marked and every comment on
  * it under its line. Everything the item view's diffs allow works here too.
  */
-export function FileSheet({ prRef, pr, target, onClose }: { prRef: PrRef; pr: PrView; target: FileSheetTarget; onClose: () => void }) {
+export function FileSheet({ prRef, pr, target, findings, onClose }: { prRef: PrRef; pr: PrView; target: FileSheetTarget; /** Claude's findings not dismissed, placed where they cite this file. */ findings?: { all: ReadonlyArray<Finding>; states: FindingStates } | undefined; onClose: () => void }) {
   const { fileViewAtom } = useAtoms()
+  const at = useMemo(() => (findings ? findingsAt(findings.all, target, pr.number) : []), [findings, target, pr.number])
   const view = useAtomValue(fileViewAtom(prRef, target.mergeBase, target.headSha, target.path, target.previous, target.side, target.line))
   // A second citation on the same file is a new read (the window may differ); the file in view stays up until it lands.
   const [last, setLast] = useState<{ side: Side; view: FileView }>()
@@ -85,6 +106,7 @@ export function FileSheet({ prRef, pr, target, onClose }: { prRef: PrRef; pr: Pr
               viewer={pr.viewer}
               highlight={{ side: target.side, line: target.line }}
               commentable={done.inPr && !target.other}
+              findings={findings ? { at, states: findings.states } : undefined}
               empty="nothing to show"
             />
           )}

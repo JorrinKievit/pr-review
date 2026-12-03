@@ -1,20 +1,23 @@
 import { useAtomValue } from '@effect/atom-react'
 import { parsePatchFiles } from '@pierre/diffs'
 import { FileDiff } from '@pierre/diffs/react'
-import { type AskTarget, type Draft, type LineRange, type PrRef, type Thread, targetKey } from '@pr-review/domain'
+import { type AskTarget, type Draft, type Finding, type FindingStates, type LineRange, type PrRef, type Thread, targetKey } from '@pr-review/domain'
 import { AsyncResult } from 'effect/reactivity'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAtoms } from '../atoms.ts'
 import { Spinner } from '../ui/index.tsx'
 import { narrowPatch } from './hunks.ts'
 import { useDrafts } from './drafts.ts'
+import { FindingNote } from './Findings.tsx'
 import { DraftNote, GitHubThread, LineThread, type Mode } from './LineThread.tsx'
 
 type Side = 'LEFT' | 'RIGHT'
 type Selection = { start: number; end: number; side: Side; mode: Mode }
 type Lines = Extract<AskTarget, { _tag: 'Lines' }>
-/** What sits under one line: comments on GitHub, pending comments, Claude conversations, and the one being started. */
-type Note = { side: Side; line: number; github: Thread[][]; drafts: Draft[]; chats: Lines[]; active?: { target: Lines; mode: Mode } }
+/** A finding placed at a line of the file it cites. */
+export type FindingAt = { finding: Finding; side: Side; line: number }
+/** What sits under one line: Claude's findings, comments on GitHub, pending comments, Claude conversations, and the one being started. */
+type Note = { side: Side; line: number; findings: Finding[]; github: Thread[][]; drafts: Draft[]; chats: Lines[]; active?: { target: Lines; mode: Mode } }
 
 const sideOf = (s: string | undefined): Side => (s === 'deletions' ? 'LEFT' : 'RIGHT')
 
@@ -103,6 +106,8 @@ export function PatchView(props: {
   highlight?: Highlight | undefined
   /** False for a file GitHub takes no comments on: lines can still be asked about. */
   commentable?: boolean | undefined
+  /** Claude's findings at the lines they cite, shown under them. */
+  findings?: { at: ReadonlyArray<FindingAt>; states: FindingStates } | undefined
   /** Shown instead of the diff when there is none. */
   empty?: string | undefined
 }) {
@@ -119,8 +124,9 @@ export function PatchView(props: {
     const byLine = new Map<string, Note>()
     const at = (side: Side, line: number) => {
       const k = `${side}:${line}`
-      return byLine.get(k) ?? byLine.set(k, { side, line, github: [], drafts: [], chats: [] }).get(k)!
+      return byLine.get(k) ?? byLine.set(k, { side, line, findings: [], github: [], drafts: [], chats: [] }).get(k)!
     }
+    for (const f of props.findings?.at ?? []) at(f.side, f.line).findings.push(f.finding)
     const replies = Map.groupBy(
       props.threads.filter((t) => t.inReplyTo !== null),
       (t) => t.inReplyTo,
@@ -139,7 +145,7 @@ export function PatchView(props: {
       if (c.target._tag === 'Lines' && c.target.path === props.path && (!active || targetKey(c.target) !== targetKey(active))) at(c.target.side, c.target.end).chats.push(c.target)
     if (active && selection) at(active.side, active.end).active = { target: active, mode: selection.mode }
     return [...byLine.values()]
-  }, [chats, drafts, selection, props.threads, props.path, props.mergeBase, props.headSha])
+  }, [chats, drafts, selection, props.threads, props.path, props.mergeBase, props.headSha, props.findings?.at])
 
   if (!file) return <div className="rounded-lg border border-border bg-card px-3 py-2 text-muted-foreground">{`${props.path}: ${props.empty ?? 'no textual changes'}`}</div>
   // The header lives in the diff's shadow DOM and takes no click handler, so clicks on it are caught here.
@@ -182,6 +188,9 @@ export function PatchView(props: {
         lineAnnotations={notes.map((n) => ({ side: n.side === 'LEFT' ? 'deletions' : 'additions', lineNumber: n.line, metadata: n }))}
         renderAnnotation={({ metadata: n }) => (
           <>
+            {n.findings.map((f) => (
+              <FindingNote key={f.id} prRef={props.prRef} headSha={props.headSha} finding={f} states={props.findings?.states ?? {}} />
+            ))}
             {n.github.map((comments) => (
               <GitHubThread key={comments[0]!.id} prRef={props.prRef} viewer={props.viewer} comments={comments} />
             ))}

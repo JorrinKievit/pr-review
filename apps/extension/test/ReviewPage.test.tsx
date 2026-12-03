@@ -136,11 +136,13 @@ const renderPage = (
     architectureFails?: number
     /** What the companion answers for a cited file; by default a patch of the path, in the PR. */
     fileView?: (p: { path: string; side: string; line: number }) => FileView
+    /** What the reviewer did with findings before the page opens. */
+    findingStates?: FindingStates
   } = {},
 ) => {
   let drafts: ReadonlyArray<Draft> = []
   let stored = o.opinion?.cached
-  let findingStates: FindingStates = {}
+  let findingStates: FindingStates = o.findingStates ?? {}
   const opinionRuns: boolean[] = []
   const stateCalls: unknown[] = []
   const ruleTexts: string[] = []
@@ -971,9 +973,13 @@ describe('file sheet', () => {
             { ref: 'base', path: 'src/client.ts', line: 4, quote: 'export const client = make()' },
             { ref: 'docs', path: 'TanStack Query', line: 0, quote: 'one QueryClient per app' },
           ],
+          alternative: 'Let the check own it.', comment: 'Could the check produce this?', anchor: { path: 'api.ts', line: 2 },
         }),
       ]),
-      decisionOpinion('two', []),
+      decisionOpinion('two', [
+        finding({ id: 'f2', decisionId: 'two', severity: 'ask', title: 'Also on this file', evidence: [{ ref: 'head', path: 'api.ts', line: 1, quote: 'one' }] }),
+        finding({ id: 'f3', decisionId: 'two', severity: 'ask', title: 'Dismissed one', evidence: [{ ref: 'head', path: 'api.ts', line: 1, quote: 'one' }] }),
+      ]),
     ],
   }
   const sheet = (path: string) => screen.findByRole('dialog', { name: path }, { timeout: 3000 })
@@ -983,7 +989,7 @@ describe('file sheet', () => {
     await heading('Decision one')
     await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
     const dialog = await sheet('api.ts')
-    expect(within(dialog).getByText('Repeats the checker')).toBeInTheDocument()
+    expect(within(within(dialog).getByRole('banner')).getByText('Repeats the checker')).toBeInTheDocument()
     expect(within(dialog).getByText('at head')).toBeInTheDocument()
     expect(within(dialog).getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', 'https://github.com/acme/core/blob/HEAD1/api.ts#L2')
     expect(fileViews.at(-1)).toMatchObject({ path: 'api.ts', side: 'RIGHT', line: 2, headSha: 'HEAD1', mergeBase: 'MB' })
@@ -1074,6 +1080,22 @@ describe('file sheet', () => {
     expect(screen.queryByRole('dialog', { name: 'api.ts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Comment' })).not.toBeInTheDocument()
     await heading('Decision two')
+  })
+
+  test("the findings that cite the file sit under their lines as Claude's bubbles", async () => {
+    const { drafts, stateCalls } = renderPage({ opinion: { cached: cited }, findingStates: { f3: 'dismissed' } })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    const dialog = await sheet('api.ts')
+    // Two citations of f1 on this file, one of f2 from the other decision; the dismissed f3 stays out.
+    const bubbles = await within(dialog).findAllByRole('article', { name: /Claude:/ }, { timeout: 3000 })
+    expect(bubbles.map((b) => b.getAttribute('aria-label'))).toEqual(['Claude: Repeats the checker', 'Claude: Repeats the checker', 'Claude: Also on this file'])
+    expect(within(bubbles[0]!).getByText('take f1')).toBeInTheDocument()
+    expect(within(bubbles[0]!).getByText('Let the check own it.')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Dismissed one')).toBeNull()
+    await userEvent.click(within(bubbles[0]!).getByRole('button', { name: 'Use as comment' }))
+    await waitFor(() => expect(drafts()).toEqual([expect.objectContaining({ path: 'api.ts', line: 2, body: 'Could the check produce this?' })]))
+    expect(stateCalls).toContainEqual(expect.objectContaining({ findingId: 'f1', state: 'posted' }))
   })
 
   test('docs evidence is not a link', async () => {

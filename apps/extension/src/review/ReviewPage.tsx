@@ -274,7 +274,16 @@ function Ready({ prRef, pr, review, sortError, focus, onProgress }: { prRef: PrR
           )}
         </main>
         </FileSheetContext>
-        {sheet && <FileSheet key={sheet.path} prRef={prRef} pr={pr} target={sheet} onClose={() => setSheet(undefined)} />}
+        {sheet && (
+          <FileSheet
+            key={sheet.path}
+            prRef={prRef}
+            pr={pr}
+            target={sheet}
+            findings={done ? { all: done.opinion.decisions.flatMap((d) => d.findings).filter((f) => done.states[f.id] !== 'dismissed'), states: done.states } : undefined}
+            onClose={() => setSheet(undefined)}
+          />
+        )}
         {chatOpen && decision && <ChatPanel key={decision.id} prRef={prRef} headSha={pr.headSha} decision={decision} focus={chatFocus} />}
       </div>
       <FooterHints />

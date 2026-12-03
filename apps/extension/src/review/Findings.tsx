@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { useAtoms } from '../atoms.ts'
 import { failureOf } from '../result.ts'
 import { Button, Pill, Working } from '../ui/index.tsx'
+import { Bubble } from './Bubble.tsx'
 import { useDrafts } from './drafts.ts'
 import { useFileSheet } from './FileSheet.tsx'
 import { worstSeverity } from './items.ts'
@@ -109,6 +110,59 @@ const useFindingState = (prRef: PrRef, headSha: string) => {
   return (findingId: string, state: 'posted' | 'dismissed' | null) => set({ ref: prRef, headSha, findingId, state })
 }
 
+/** Puts a finding's comment into the pending review at its anchor and marks it posted. */
+const usePostFinding = (prRef: PrRef, headSha: string) => {
+  const setState = useFindingState(prRef, headSha)
+  const { add } = useDrafts(prRef)
+  return (f: Finding) => {
+    if (!f.anchor || !f.comment) return
+    add({ path: f.anchor.path, line: f.anchor.line, side: 'RIGHT', body: f.comment, headSha })
+    setState(f.id, 'posted')
+  }
+}
+
+/** A finding under the line it cites, as Claude's bubble: what it saw, what to do instead, and the comment it offers. */
+export function FindingNote(props: { prRef: PrRef; headSha: string; finding: Finding; states: FindingStates }) {
+  const f = props.finding
+  const post = usePostFinding(props.prRef, props.headSha)
+  const setState = useFindingState(props.prRef, props.headSha)
+  const posted = props.states[f.id] === 'posted'
+  return (
+    <div className="mx-2.5 my-1.5 flex flex-col font-sans text-base whitespace-normal">
+      <Bubble
+        mine={false}
+        aria-label={`Claude: ${f.title}`}
+        author="Claude"
+        label={<SeverityPill severity={f.severity} short />}
+        actions={
+          posted ? (
+            <span className="text-ok">In your review</span>
+          ) : (
+            <>
+              {f.comment && f.anchor && (
+                <button type="button" onClick={() => post(f)} className="hover:text-foreground">
+                  Use as comment
+                </button>
+              )}
+              <button type="button" onClick={() => setState(f.id, 'dismissed')} className="hover:text-foreground">
+                Dismiss
+              </button>
+            </>
+          )
+        }
+      >
+        <p className="font-medium text-foreground">{f.title}</p>
+        <p className="text-sm">{f.take}</p>
+        {f.alternative && (
+          <p className="mt-1 text-sm">
+            <span className="text-foreground">Instead:</span> {f.alternative}
+          </p>
+        )}
+      </Bubble>
+    </div>
+  )
+}
+
 function RestoreButton(props: { prRef: PrRef; headSha: string; findingId: string }) {
   const setState = useFindingState(props.prRef, props.headSha)
   return (
@@ -121,7 +175,7 @@ function RestoreButton(props: { prRef: PrRef; headSha: string; findingId: string
 function FindingCard(props: { prRef: PrRef; headSha: string; mergeBase: string; prNumber: number; stack: ReadonlyArray<StackEntry>; files: ReadonlyArray<FileStat>; finding: Finding; states: FindingStates }) {
   const f = props.finding
   const setState = useFindingState(props.prRef, props.headSha)
-  const { add } = useDrafts(props.prRef)
+  const post = usePostFinding(props.prRef, props.headSha)
   const { open } = useFileSheet()
   const [ruling, setRuling] = useState(false)
   /** A citation from another PR in the stack opens at that head, as a file this PR leaves alone. */
@@ -130,11 +184,6 @@ function FindingCard(props: { prRef: PrRef; headSha: string; mergeBase: string; 
     const headSha = other?.headSha ?? props.headSha
     const previous = other ? undefined : props.files.find((file) => file.path === e.path)?.previous
     open({ path: e.path, previous, line: e.line, side: e.ref === 'base' ? 'LEFT' : 'RIGHT', headSha, mergeBase: other ? headSha : props.mergeBase, citedBy: f.title, other: other !== undefined })
-  }
-  const post = () => {
-    if (!f.anchor || !f.comment) return
-    add({ path: f.anchor.path, line: f.anchor.line, side: 'RIGHT', body: f.comment, headSha: props.headSha })
-    setState(f.id, 'posted')
   }
   return (
     <section aria-label={f.title} className="rounded-lg border border-border bg-card px-3 py-2.5">
@@ -186,7 +235,7 @@ function FindingCard(props: { prRef: PrRef; headSha: string; mergeBase: string; 
           <>
             {f.comment &&
               (f.anchor ? (
-                <Button size="xs" variant="outline" onClick={post}>
+                <Button size="xs" variant="outline" onClick={() => post(f)}>
                   Use as comment
                 </Button>
               ) : (

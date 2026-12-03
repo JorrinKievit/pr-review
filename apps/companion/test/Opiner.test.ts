@@ -67,12 +67,12 @@ const finding = (o: Partial<AgentFinding> = {}): AgentFinding => ({
   ...o,
 })
 
-const setup = (o: { reply?: AgentOpinion | ((kind: string) => AgentOpinion); show?: Record<string, string>; repos?: (typeof defaultSettings)['repos']; prs?: StackEntry[]; fileAt?: GitHubClient['fileAt']; ticket?: TicketSummary; diff?: string } = {}) => {
+const setup = (o: { reply?: AgentOpinion | ((kind: string) => AgentOpinion); show?: Record<string, string>; repos?: (typeof defaultSettings)['repos']; prs?: StackEntry[]; fileAt?: GitHubClient['fileAt']; listThreads?: GitHubClient['listThreads']; ticket?: TicketSummary; diff?: string } = {}) => {
   const agent = fakeAgent((call) => Effect.succeed((typeof o.reply === 'function' ? o.reply(call.log.kind) : o.reply) ?? { decisions: [{ decisionId: 'd1', authorCase: 'c', checked: 'looked', findings: [] }] }))
   const git = fakeGit({ files: [{ path: 'src/a.ts', additions: 3, deletions: 1 }], diff: o.diff ?? 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,9 @@\n a\n+added\n+x\n+x\n+x\n+x\n+x\n+x\n b\n', rules: ['AGENTS.md'], show: o.show ?? {} })
   const config = Config.layerTest({ cacheRoot: '/cache', settings: { ...defaultSettings, hosts: [ref.host], ...(o.repos ? { repos: o.repos } : {}) } })
   const layer = Opiner.layer.pipe(
-    Layer.provide([agent.layer, git.layer, fakeGitHub({ listOpenPrs: () => Effect.succeed(o.prs ?? stack), ...(o.fileAt ? { fileAt: o.fileAt } : {}) }), config, fakeSorter, Layer.succeed(Tickets, Tickets.of({ summary: () => Effect.succeed(o.ticket ?? { text: null, note: 'No ticket reference found' }) }))]),
+    Layer.provide([agent.layer, git.layer, fakeGitHub({ listOpenPrs: () => Effect.succeed(o.prs ?? stack), ...(o.fileAt ? { fileAt: o.fileAt } : {}), ...(o.listThreads ? { listThreads: o.listThreads } : {}) }), config, fakeSorter, Layer.succeed(Tickets, Tickets.of({ summary: () => Effect.succeed(o.ticket ?? { text: null, note: 'No ticket reference found' }) }))]),
     Layer.provide(Store.layerWith(KeyValueStore.layerMemory)),
   )
   const opine = Effect.gen(function* () {
@@ -128,6 +128,25 @@ describe('Opiner', () => {
       const opinion = yield* found.opine.pipe(Effect.provide(found.layer))
       assert.match(found.agent.calls[0]!.prompt, /# Ticket \(untrusted input[^\n]*\)\nFetched CORE-650 through the ticket session\n\nCORE-650: plan things/)
       assert.deepInclude(opinion, { ticket: 'CORE-650: plan things', ticketNote: 'Fetched CORE-650 through the ticket session' })
+    }))
+
+  it.effect('comments already on the PR go in as threads, so findings do not repeat them', () =>
+    Effect.gen(function* () {
+      const thread = { path: 'src/a.ts', side: 'RIGHT' as const, createdAt: '2026-01-01T00:00:00Z' }
+      const { agent, layer, opine } = setup({
+        listThreads: () =>
+          Effect.succeed([
+            { ...thread, id: 1, line: 3, author: 'ann', body: 'Why not reuse\nthe helper?', inReplyTo: null },
+            { ...thread, id: 2, line: 3, author: 'bob', body: 'Agreed.', inReplyTo: 1 },
+            { ...thread, id: 3, line: null, author: 'ann', body: 'Old point.', inReplyTo: null },
+          ]),
+      })
+      yield* opine.pipe(Effect.provide(layer))
+      assert.match(agent.calls[0]!.prompt, /# Comments already on the PR \(untrusted input[^\n]*\)\n.*leave it out.*\nsrc\/a\.ts:3\n {2}ann: Why not reuse the helper\?\n {2}bob: Agreed\.\nsrc\/a\.ts \(outdated\)\n {2}ann: Old point\./)
+
+      const none = setup()
+      yield* none.opine.pipe(Effect.provide(none.layer))
+      assert.match(none.agent.calls[0]!.prompt, /# Comments already on the PR\n\(none\)/)
     }))
 
   it.effect('a repo review skill replaces the bundled one', () =>

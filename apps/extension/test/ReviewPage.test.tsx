@@ -1,6 +1,7 @@
 import { RegistryProvider } from '@effect/atom-react'
 import {
   AgentError,
+  type ArchitectureEvent,
   type ArchitectureMap,
   type AskEvent,
   type AskTarget,
@@ -134,6 +135,8 @@ const renderPage = (
     architecture?: ArchitectureMap
     /** How many map runs fail before one works. */
     architectureFails?: number
+    /** Holds a map run until it is done; meanwhile a read of the cached map follows the run, as the companion does. */
+    architectureGate?: Deferred.Deferred<void>
     /** What the companion answers for a cited file; by default a patch of the path, in the PR. */
     fileView?: (p: { path: string; side: string; line: number }) => FileView
     /** What the reviewer did with findings before the page opens. */
@@ -164,6 +167,7 @@ const renderPage = (
   let reviewCalls = 0
   let mapped = false
   let mapFails = o.architectureFails ?? 0
+  let mapping = false
   const architectureCalls: Array<{ stack: boolean; run: boolean }> = []
   const companion = fakeCompanion({
     handlers: {
@@ -216,8 +220,12 @@ const renderPage = (
         const map = o.architecture
         if (!map) return Stream.make({ _tag: 'Idle' as const })
         if (run && mapFails-- > 0) return Stream.fail(new AgentError({ message: 'Claude took longer than 10 minutes' }))
-        if (run) return Stream.make({ _tag: 'Running' as const, startedAt: new Date().toISOString(), step: 'Reading the diff' }).pipe(Stream.concat(Stream.fromEffect(Effect.sync(() => ((mapped = true), { _tag: 'Done' as const, map })).pipe(Effect.delay(30)))))
-        return Stream.fromEffect(Effect.sync(() => (mapped ? { _tag: 'Done' as const, map } : { _tag: 'Idle' as const })))
+        const wait = o.architectureGate ? Deferred.await(o.architectureGate) : Effect.sleep(30)
+        const running: Stream.Stream<ArchitectureEvent> = Stream.make({ _tag: 'Running' as const, startedAt: new Date().toISOString(), step: 'Reading the diff' }).pipe(
+          Stream.concat(Stream.fromEffect(Effect.andThen(wait, Effect.sync(() => ((mapped = true), (mapping = false), { _tag: 'Done' as const, map }))))),
+        )
+        if (run) return Stream.unwrap(Effect.sync(() => ((mapping = true), running)))
+        return Stream.unwrap(Effect.sync((): Stream.Stream<ArchitectureEvent> => (mapped ? Stream.make({ _tag: 'Done', map }) : mapping ? running : Stream.make({ _tag: 'Idle' }))))
       },
       DraftRule: ({ text }) => Effect.sync(() => (ruleTexts.push(text), ruleDraft)),
       SetFindingState: (p) =>
@@ -932,6 +940,23 @@ test('mapping draws the components and relations, and a component links to its d
   expect(within(related).getAllByRole('button').map((b) => b.textContent)).toEqual(['Decision one'])
   await userEvent.click(within(related).getByRole('button'))
   expect(await heading('Decision one')).toBeInTheDocument()
+})
+
+test('a map still running shows as running after leaving the view and coming back', async () => {
+  const gate = Deferred.makeUnsafe<void>()
+  const { architectureCalls } = renderPage({ architecture: archMap, architectureGate: gate })
+  await heading('Decision one')
+  await userEvent.click(within(nav()).getByRole('button', { name: 'Architecture' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Map the architecture' }))
+  expect(await screen.findByText(/Mapping: Reading the diff/)).toBeInTheDocument()
+  await userEvent.keyboard('j')
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Architecture' })).toBeNull())
+  await userEvent.click(within(nav()).getByRole('button', { name: 'Architecture' }))
+  expect(await screen.findByText(/Mapping: Reading the diff/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Map the architecture' })).toBeNull()
+  expect(architectureCalls.filter((c) => c.run)).toHaveLength(1)
+  await act(async () => void Effect.runSync(Deferred.succeed(gate, undefined)))
+  expect(await screen.findByRole('group', { name: 'Architecture map' }, { timeout: 3000 })).toBeInTheDocument()
 })
 
 test('a map that failed says why and can be tried again', async () => {

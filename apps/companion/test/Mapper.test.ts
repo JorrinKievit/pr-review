@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 import { type AgentArchitecture, defaultSettings, type Decision, type SortResult, type StackEntry } from '@pr-review/domain'
-import { Effect, Layer, Stream } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Stream } from 'effect'
 import { KeyValueStore } from 'effect/persistence'
 import { Config } from '../src/Config.ts'
 import { Mapper } from '../src/Mapper.ts'
@@ -30,8 +30,8 @@ const reply: AgentArchitecture = {
   ],
 }
 
-const setup = (o: { prs?: () => StackEntry[]; diff?: string; maxDiffKb?: number } = {}) => {
-  const agent = fakeAgent(() => Effect.succeed(reply))
+const setup = (o: { prs?: () => StackEntry[]; diff?: string; maxDiffKb?: number; answer?: Effect.Effect<AgentArchitecture> } = {}) => {
+  const agent = fakeAgent(() => o.answer ?? Effect.succeed(reply))
   const git = fakeGit({
     files: [{ path: 'src/billing/Bill.ts', additions: 3, deletions: 1 }, { path: 'pnpm-lock.yaml', additions: 900, deletions: 0 }],
     diff: o.diff ?? 'THE DIFF',
@@ -114,16 +114,33 @@ describe('Mapper', () => {
       const { agent, layer } = setup({ prs: () => [...stack.slice(0, 2), entry(8, 'f7', 'f8', top)] })
       yield* Effect.gen(function* () {
         const m = yield* Mapper
-        assert.isUndefined(yield* m.cached(ref, true))
+        assert.deepStrictEqual(yield* m.cached(ref, true), {})
         const first = yield* m.map(ref, true)
         assert.deepStrictEqual(yield* m.map(ref, true), first)
-        assert.deepStrictEqual(yield* m.cached(ref, true), first)
+        assert.deepStrictEqual(yield* m.cached(ref, true), { map: first })
         top = 'sha8-new'
-        assert.isUndefined(yield* m.cached(ref, true))
+        assert.deepStrictEqual(yield* m.cached(ref, true), {})
         assert.strictEqual((yield* m.map(ref, true)).heads[8], 'sha8-new')
         // #99 is not open: no stack, so the PR itself.
         assert.deepStrictEqual((yield* m.map({ ...ref, number: 99 }, true)).heads, { 99: 'HEAD1' })
       }).pipe(Effect.provide(layer))
       assert.strictEqual(agent.calls.length, 3)
+    }))
+
+  it.effect('reports a run going until it ends, and a second map joins it', () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>()
+      const { agent, layer } = setup({ answer: Effect.as(Deferred.await(gate), reply) })
+      yield* Effect.gen(function* () {
+        const m = yield* Mapper
+        const first = yield* Effect.forkChild(m.map(ref, false))
+        while ((yield* m.cached(ref, false)).runningSince === undefined) yield* Effect.yieldNow
+        const second = yield* Effect.forkChild(m.map(ref, false))
+        yield* Deferred.succeed(gate, undefined)
+        const map = yield* Fiber.join(first)
+        assert.deepStrictEqual(yield* Fiber.join(second), map)
+        assert.deepStrictEqual(yield* m.cached(ref, false), { map })
+      }).pipe(Effect.provide(layer))
+      assert.strictEqual(agent.calls.length, 1)
     }))
 })

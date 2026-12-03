@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomValue } from '@effect/atom-react'
 import { type ArchEdge, type ArchitectureMap, type ArchNode, type ArchNodeKind, type ArchStatus, areaOf, type Finding, type PrRef, relationLabel, type StackOverview } from '@pr-review/domain'
 import { AsyncResult } from 'effect/reactivity'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAtoms } from '../atoms.ts'
 import { useRemembered } from '../remembered.ts'
 import { cn } from '../lib/utils.ts'
@@ -53,10 +53,18 @@ export function ArchitectureView(props: {
   onOpenPr?: ((pr: number) => void) | undefined
 }) {
   const { architectureAtom } = useAtoms()
-  const cached = useAtomValue(architectureAtom(props.prRef, props.stack, props.version, false))
+  const cachedAtom = architectureAtom(props.prRef, props.stack, props.version, false)
+  const cached = useAtomValue(cachedAtom)
+  const refreshCached = useAtomRefresh(cachedAtom)
   const [running, setRunning] = useState(false)
   const map = AsyncResult.isSuccess(cached) && cached.value._tag === 'Done' ? cached.value.map : undefined
+  // A run going in the companion, started before this view was (re)opened: the cached read follows it.
+  const following = AsyncResult.isSuccess(cached) && cached.value._tag === 'Running' ? cached.value : undefined
   const known = AsyncResult.isSuccess(cached) || AsyncResult.isFailure(cached)
+  // Coming back to this view finds the Idle read from before; read again to catch a run started since.
+  useEffect(() => {
+    if (AsyncResult.isSuccess(cached) && cached.value._tag === 'Idle') refreshCached()
+  }, [])
   const decisions = architectureDecisions(props.sources)
   const several = props.sources.length > 1
 
@@ -73,14 +81,19 @@ export function ArchitectureView(props: {
           <div className="mb-6 flex min-h-7 items-center gap-3">
             {running ? (
               <Mapping {...props} />
+            ) : following ? (
+              <Working step={`Mapping: ${following.step ?? 'starting'}`} startedAt={following.startedAt} />
             ) : (
               known && (
-                <Button size="sm" onClick={() => setRunning(true)}>
-                  Map the architecture
-                </Button>
+                <>
+                  {AsyncResult.isFailure(cached) && <span className="text-destructive">The map failed: {String((failureOf(cached) as { message?: string } | undefined)?.message ?? 'unknown error')}</span>}
+                  <Button size="sm" onClick={() => setRunning(true)}>
+                    Map the architecture
+                  </Button>
+                  <span className="text-sm text-dim">One agent run, on demand.</span>
+                </>
               )
             )}
-            {!running && known && <span className="text-sm text-dim">One agent run, on demand.</span>}
           </div>
         </>
       )}

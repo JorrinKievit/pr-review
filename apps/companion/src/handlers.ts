@@ -46,13 +46,13 @@ const startIn = Effect.fnUntraced(function* <A, E>(scope: Scope.Scope, run: Effe
  * Streams a run forked in `scope`: Running with its steps, then the event `done` makes of its result.
  * A run that finishes within CACHE_HIT_WINDOW was cached and emits only that.
  */
-const progress = <A, E, Ev>(scope: Scope.Scope, run: Effect.Effect<A, E>, steps: Stream.Stream<string>, done: (a: A) => Effect.Effect<Ev>) =>
+const progress = <A, E, Ev>(scope: Scope.Scope, run: Effect.Effect<A, E>, steps: Stream.Stream<string>, done: (a: A) => Effect.Effect<Ev>, since?: number) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const { fiber, cached } = yield* startIn(scope, run)
       const end = Stream.fromEffect(Effect.flatMap(Fiber.join(fiber), done))
       if (cached) return end
-      const startedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+      const startedAt = new Date(since ?? (yield* Clock.currentTimeMillis)).toISOString()
       const running = steps.pipe(
         Stream.map((step) => ({ _tag: 'Running' as const, startedAt, step })),
         Stream.interruptWhen(Fiber.await(fiber)),
@@ -541,8 +541,14 @@ export const HandlersLive = ReviewRpcs.toLayer(
 
       Architecture: ({ ref, stack, run }) => {
         const done = (map: ArchitectureMap) => Effect.succeed<ArchitectureEvent>({ _tag: 'Done', map })
-        if (run) return progress(scope, mapper.map(ref, stack), mapper.steps(ref, stack), done)
-        return Stream.unwrap(Effect.map(mapper.cached(ref, stack), (hit) => (hit ? Stream.fromEffect(done(hit)) : Stream.succeed<ArchitectureEvent>({ _tag: 'Idle' }))))
+        const follow = (since?: number) => progress(scope, mapper.map(ref, stack), mapper.steps(ref, stack), done, since)
+        if (run) return follow()
+        // A run already going (started from a page since closed or left) is followed: the cache joins it, nothing runs twice.
+        return Stream.unwrap(
+          Effect.map(mapper.cached(ref, stack), ({ map, runningSince }) =>
+            map ? Stream.fromEffect(done(map)) : runningSince !== undefined ? follow(runningSince) : Stream.succeed<ArchitectureEvent>({ _tag: 'Idle' }),
+          ),
+        )
       },
 
       Recall: ({ key }) => store.remembered.get(key).pipe(Effect.map(Option.getOrNull), Effect.orDie),

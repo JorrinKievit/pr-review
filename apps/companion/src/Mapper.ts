@@ -26,8 +26,8 @@ const idOf = (k: ArchitectureKey) => `${k.host}/${k.owner}/${k.repo} architectur
 export class Mapper extends Context.Service<
   Mapper,
   {
-    /** The map of the current heads if one is cached, without running it. */
-    cached(ref: PrRef, stack: boolean): Effect.Effect<ArchitectureMap | undefined>
+    /** The map of the current heads if one is cached, else when its run started if one is going; runs nothing. */
+    cached(ref: PrRef, stack: boolean): Effect.Effect<{ map?: ArchitectureMap; runningSince?: number }>
     /** Cached per set of heads; a PR alone is a set of one. */
     map(ref: PrRef, stack: boolean): Effect.Effect<ArchitectureMap, SortError>
     /** As `Sorter.steps`. */
@@ -57,6 +57,9 @@ export class Mapper extends Context.Service<
         const pr = yield* gh.getPr(ref.owner, ref.repo, ref.number)
         return new ArchitectureKey({ ...base, heads: [{ number: pr.number, headSha: pr.headSha }] })
       })
+
+      // Start times of runs going, by idOf, so a page that comes back follows the run instead of offering a new one.
+      const running = new Map<string, number>()
 
       const run = Effect.fn('Mapper.run')(function* (key: ArchitectureKey) {
         const { host, owner, repo, heads } = key
@@ -153,10 +156,19 @@ export class Mapper extends Context.Service<
         return { heads: Object.fromEntries(heads.map((h) => [h.number, h.headSha])), ...checked } satisfies ArchitectureMap
       }, (effect, k) => measure('operation', { kind: 'architecture', owner: k.owner, repo: k.repo, prNumber: k.heads[0]?.number, headSha: k.heads.at(-1)?.headSha })(effect))
 
-      const cache = yield* measuredCache(run, { storeId: STORE, ...cacheOptions })
+      const tracked = (key: ArchitectureKey) =>
+        Effect.suspend(() => {
+          running.set(idOf(key), Date.now())
+          return run(key)
+        }).pipe(Effect.ensuring(Effect.sync(() => running.delete(idOf(key)))))
+      const cache = yield* measuredCache(tracked, { storeId: STORE, ...cacheOptions })
       const read = yield* peek(STORE)
       return Mapper.of({
-        cached: (ref, stack) => keyFor(ref, stack).pipe(Effect.flatMap(read), Effect.orElseSucceed(() => undefined)),
+        cached: (ref, stack) =>
+          keyFor(ref, stack).pipe(
+            Effect.flatMap((key) => Effect.map(read(key), (map) => (map ? { map } : { ...(running.has(idOf(key)) ? { runningSince: running.get(idOf(key))! } : {}) }))),
+            Effect.orElseSucceed(() => ({})),
+          ),
         map: (ref, stack) => Effect.flatMap(keyFor(ref, stack), (key) => storeFailuresDie(cache.get(key))),
         steps: (ref, stack) => Stream.unwrap(keyFor(ref, stack).pipe(Effect.map((key) => steps.follow(idOf(key))), Effect.orElseSucceed(() => Stream.never))),
       })

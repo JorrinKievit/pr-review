@@ -9,7 +9,7 @@ import { GitHub } from './GitHub.ts'
 import { annotate, measure } from './Perf.ts'
 import { type SortError, Sorter } from './Sorter.ts'
 import { hunkLines, nearestLine } from './interdiff.ts'
-import { citationReader, contentIds, describePr, guidanceSection, relatedSection, ticketSection, toolsSection } from './opinionContext.ts'
+import { citationReader, commentsSection, contentIds, describePr, guidanceSection, relatedSection, ticketSection, toolsSection } from './opinionContext.ts'
 import { buildStack } from './stack.ts'
 import { type TicketSummary, Tickets } from './Tickets.ts'
 import { needsTicketAgent } from './ticketRefs.ts'
@@ -157,7 +157,10 @@ export class Opiner extends Context.Service<
         const gh = yield* github.forHost(host)
         const pr = yield* gh.getPr(owner, repo, number)
         const { headSha: head, mergeBase } = yield* git.fetchPr(repoKey, number, pr.baseRef, headSha)
-        const [files, { stack, above }, defaultBranch] = yield* Effect.all([git.numstat(repoKey, mergeBase, head), stackOf(ref), git.defaultBranch(repoKey)], { concurrency: 3 })
+        const [files, { stack, above }, defaultBranch, threads] = yield* Effect.all(
+          [git.numstat(repoKey, mergeBase, head), stackOf(ref), git.defaultBranch(repoKey), gh.listThreads(owner, repo, number).pipe(Effect.orElseSucceed(() => []))],
+          { concurrency: 4 },
+        )
         // Waited for only by what needs it.
         // Detached so a late caller still joins this lookup: a summary without text isn't cached, and asking again would rerun it.
         let ticketRead: TicketSummary | undefined
@@ -199,6 +202,7 @@ export class Opiner extends Context.Service<
           above: above.length,
           slowTicket,
           guidanceFiles: guidance.length,
+          comments: threads.length,
           customSkill: Boolean(skillPath),
         })
 
@@ -240,6 +244,7 @@ export class Opiner extends Context.Service<
                       ...(o.continued ? [] : [toolsSection, `# Refs\nPR head: ${head}\nMerge base: ${mergeBase}\nDefault branch: ${master}`, guidanceSection(master, guidance)]),
                       relatedSection(related),
                       ticketText,
+                      commentsSection(threads),
                       `# Stack (bottom first; compare a PR with the one below it using diff from the head below to its head)\n${stackText.join('\n\n') || '(not stacked)'}`,
                       ...(o.continued ? [] : [`# PR #${number}: ${pr.title} (by ${pr.author})\n\n${pr.body || '(no description)'}`]),
                     ]),

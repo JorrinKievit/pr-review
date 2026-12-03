@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { AgentError, CompanionUnavailable, ReviewRejected, GitError, GitHubError, RepoNotConfigured } from './errors.ts'
-import { AskEvent, AskTarget, Chat, DecisionState, Draft, PrRef, PrView, ReviewEvent, SortEvent, StackEvent } from './schemas.ts'
+import { AskEvent, AskTarget, Chat, DecisionState, Draft, FileView, PrRef, PrView, ReviewEvent, Side, SortEvent, StackEvent } from './schemas.ts'
 import { DeeperEvent, FindingState, OpinionEvent, RuleDraft, StackOpinionEvent } from './opinion.ts'
 import { AccountStatus, Settings } from './settings.ts'
 import { ArchitectureEvent } from './architecture.ts'
@@ -20,6 +20,12 @@ export class ReviewRpcs extends RpcGroup.make(
     /** `previous` is the file's path before the PR moved it, so the patch shows the move. */
     payload: { ref: PrRef, mergeBase: Schema.String, headSha: Schema.String, path: Schema.String, previous: Schema.optionalKey(Schema.String) },
     success: Schema.String,
+    error: Schema.Union([RepoNotConfigured, GitError, CompanionUnavailable]),
+  }),
+  /** A cited file for the file sheet: the full-context diff when the PR changes it, else the file at the cited side's commit; big files windowed around `line`. */
+  Rpc.make('GetFileView', {
+    payload: { ref: PrRef, mergeBase: Schema.String, headSha: Schema.String, path: Schema.String, side: Side, line: Schema.Number },
+    success: FileView,
     error: Schema.Union([RepoNotConfigured, GitError, CompanionUnavailable]),
   }),
   Rpc.make('Sort', {

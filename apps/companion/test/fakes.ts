@@ -103,8 +103,9 @@ export const fakeAgent = (
 
 export const overviewReply: StackOverview = { summary: 's', tables: [], modules: [], endpoints: [], sharedLayers: [] }
 
-export const fakeGit = (o: { files?: FileStat[]; /** A `GitError` from the function fails that diff. */ diff?: string | ((from: string, to: string, paths: ReadonlyArray<string>) => string | GitError); /** One text for every file, or texts keyed `ref:path` (others fail). */ show?: string | Record<string, string>; rules?: string[] } = {}) => {
+export const fakeGit = (o: { files?: FileStat[]; /** A `GitError` from the function fails that diff. */ diff?: string | ((from: string, to: string, paths: ReadonlyArray<string>) => string | GitError); /** One text for every file, or texts keyed `ref:path` (others fail). */ show?: string | Record<string, string>; rules?: string[]; /** What `changedPaths` answers. */ changed?: string[] } = {}) => {
   const diffPaths: Array<ReadonlyArray<string>> = []
+  const diffContexts: Array<number | undefined> = []
   const shown: string[] = []
   const listed: Array<ReadonlyArray<string>> = []
   const layer = Layer.succeed(
@@ -112,16 +113,17 @@ export const fakeGit = (o: { files?: FileStat[]; /** A `GitError` from the funct
     Git.of({
       dir: () => '/cache/repo.git',
       ensureClone: () => Effect.void,
-      changedPaths: () => Effect.succeed([]),
+      changedPaths: () => Effect.succeed(o.changed ?? []),
       grep: () => Effect.succeed([]),
       log: () => Effect.succeed(''),
       addTree: () => Effect.void,
       pruneTrees: () => Effect.void,
       fetchPr: (_k, _n, _b, headSha) => Effect.succeed({ headSha: headSha || 'HEAD1', baseSha: 'BASE1', mergeBase: 'MB1' }),
       numstat: () => Effect.succeed(o.files ?? []),
-      diff: (_k, from, to, paths = []) =>
+      diff: (_k, from, to, paths = [], opts) =>
         Effect.suspend(() => {
           diffPaths.push(paths)
+          diffContexts.push(opts?.context)
           const d = typeof o.diff === 'function' ? o.diff(from, to, paths) : (o.diff ?? '')
           return typeof d === 'string' ? Effect.succeed(d) : Effect.fail(d)
         }),
@@ -139,7 +141,7 @@ export const fakeGit = (o: { files?: FileStat[]; /** A `GitError` from the funct
       revParse: (_k, ref) => Effect.succeed(ref),
     }),
   )
-  return { diffPaths, shown, listed, layer }
+  return { diffPaths, diffContexts, shown, listed, layer }
 }
 
 export const pr: PrMeta = { number: 7, title: 'Add a thing', author: 'dev', body: '## Decisions\n- one', baseRef: 'master', headRef: 'feat', headSha: 'HEAD1', state: 'open' }

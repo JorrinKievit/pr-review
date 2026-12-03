@@ -43,7 +43,8 @@ export class Git extends Context.Service<
     fetchPr(key: string, n: number, baseRef: string, headSha: string): Effect.Effect<PrShas, GitError | RepoNotConfigured>
     defaultBranch(key: string): Effect.Effect<string, GitError | RepoNotConfigured>
     numstat(key: string, from: string, to: string): Effect.Effect<ReadonlyArray<FileStat>, GitError>
-    diff(key: string, from: string, to: string, paths?: ReadonlyArray<string>): Effect.Effect<string, GitError>
+    /** `context` is the lines of context per hunk; large enough, the whole file. */
+    diff(key: string, from: string, to: string, paths?: ReadonlyArray<string>, o?: { context?: number | undefined }): Effect.Effect<string, GitError>
     show(key: string, sha: string, path: string): Effect.Effect<string, GitError>
     lsTree(key: string, ref: string, paths: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<string>, GitError>
     /** Every file at `ref`, with its blob id. */
@@ -172,8 +173,8 @@ export class Git extends Context.Service<
             })),
           ),
         // -M: a moved file diffs as a rename when both its paths are asked for.
-        diff: (key, from, to, paths = []) =>
-          inRepo(key, 'diff', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', '-M', from, to, '--', ...paths).pipe(measure('git.diff', { paths: paths.length }, (d: string) => ({ bytes: Buffer.byteLength(d) }))),
+        diff: (key, from, to, paths = [], o = {}) =>
+          inRepo(key, 'diff', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', '-M', ...(o.context === undefined ? [] : [`-U${o.context}`]), from, to, '--', ...paths).pipe(measure('git.diff', { paths: paths.length }, (d: string) => ({ bytes: Buffer.byteLength(d) }))),
         revParse: (key, ref) => Effect.map(inRepo(key, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`), (s) => s.trim()),
         changedPaths: (key, from, to) => Effect.map(inRepo(key, 'diff', '--name-only', '--no-renames', '-z', from, to), (out) => out.split('\0').filter(Boolean)),
         grep: (key, sha, o) =>

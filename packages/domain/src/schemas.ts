@@ -68,6 +68,16 @@ export const Draft = Schema.Struct({
 })
 export type Draft = typeof Draft.Type
 
+/** A cited file for the file sheet: always a patch. A file outside the PR, and a window of a big one, come as one context hunk. */
+export const FileView = Schema.Struct({
+  patch: Schema.String,
+  /** Whether the PR changes the file; then the patch is the real diff with the whole file as context. */
+  inPr: Schema.Boolean,
+  /** Set when the file is too big to send whole: the lines the patch holds, out of `total`. */
+  window: Schema.NullOr(Schema.Struct({ from: Schema.Number, to: Schema.Number, total: Schema.Number })),
+})
+export type FileView = typeof FileView.Type
+
 /** Files nobody needs to read. Rule groups are `tests`, `generated`, `translations` and `lockfiles`; Claude names its own. */
 export const TrustedGroup = Schema.Struct({
   group: Schema.String.annotate({ description: 'short name for the group, such as "Tests", "Generated API client", "Translations"' }),

@@ -127,6 +127,47 @@ describe('handlers', () => {
       assert.deepStrictEqual(git.diffPaths.at(-1), ['src/a.ts', 'src/b.ts'])
     }).pipe(Effect.scoped))
 
+  it.effect('GetFileView for a file in the PR is the diff with unlimited context', () =>
+    Effect.gen(function* () {
+      const git = fakeGit({ diff: 'full diff', show: 'one\ntwo\n', changed: ['src/a.ts'] })
+      const c = yield* setup({ git }).client
+      const v = yield* c.GetFileView({ ref, mergeBase: 'MB1', headSha: 'HEAD1', path: 'src/a.ts', side: 'RIGHT', line: 1 })
+      assert.deepStrictEqual(v, { patch: 'full diff', inPr: true, window: null })
+      assert.strictEqual(git.diffContexts.at(-1), 1_000_000)
+    }).pipe(Effect.scoped))
+
+  it.effect('GetFileView for a file outside the PR is the file at head as context', () =>
+    Effect.gen(function* () {
+      const git = fakeGit({ show: { 'HEAD1:src/z.ts': 'x\ny\n' } })
+      const c = yield* setup({ git }).client
+      const v = yield* c.GetFileView({ ref, mergeBase: 'MB1', headSha: 'HEAD1', path: 'src/z.ts', side: 'RIGHT', line: 2 })
+      assert.isFalse(v.inPr)
+      assert.include(v.patch, '@@ -1,2 +1,2 @@\n x\n y\n')
+      assert.isNull(v.window)
+      assert.deepStrictEqual(git.diffContexts, [])
+    }).pipe(Effect.scoped))
+
+  it.effect('GetFileView reads a base citation at the merge base', () =>
+    Effect.gen(function* () {
+      const git = fakeGit({ diff: 'full diff', show: { 'MB1:src/gone.ts': 'old\n' }, changed: ['src/gone.ts'] })
+      const c = yield* setup({ git }).client
+      const v = yield* c.GetFileView({ ref, mergeBase: 'MB1', headSha: 'HEAD1', path: 'src/gone.ts', side: 'LEFT', line: 1 })
+      assert.isTrue(v.inPr)
+      assert.strictEqual(v.patch, 'full diff')
+    }).pipe(Effect.scoped))
+
+  it.effect('GetFileView windows a file above 5,000 lines', () =>
+    Effect.gen(function* () {
+      const big = Array.from({ length: 6000 }, (_, i) => `l${i + 1}`).join('\n') + '\n'
+      const git = fakeGit({ show: big, changed: ['src/big.ts'] })
+      const c = yield* setup({ git }).client
+      const v = yield* c.GetFileView({ ref, mergeBase: 'MB1', headSha: 'HEAD1', path: 'src/big.ts', side: 'RIGHT', line: 3000 })
+      assert.deepStrictEqual(v.window, { from: 2850, to: 3150, total: 6000 })
+      assert.isTrue(v.inPr)
+      assert.include(v.patch, '@@ -2850,301 +2850,301 @@\n l2850\n')
+      assert.deepStrictEqual(git.diffContexts, [])
+    }).pipe(Effect.scoped))
+
   it.effect('a repo on a host missing from the settings fails RepoNotConfigured', () =>
     Effect.gen(function* () {
       const c = yield* setup().client

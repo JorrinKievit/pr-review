@@ -173,7 +173,9 @@ export function ItemView(props: {
         <Working className="mb-3" step="Claude is judging this decision" />
       ) : (
         opinionId !== undefined &&
-        props.opinion && <DecisionFindings prRef={props.prRef} headSha={pr.headSha} prNumber={pr.number} decisionId={opinionId} opinion={take} states={props.opinion.states} />
+        props.opinion && (
+          <DecisionFindings prRef={props.prRef} headSha={pr.headSha} mergeBase={pr.mergeBase} prNumber={pr.number} stack={pr.stack} decisionId={opinionId} opinion={take} states={props.opinion.states} />
+        )
       )}
       {item.kind === 'trusted' && <p className="mb-3 text-muted-foreground">{item.group.why}</p>}
       {item.kind === 'description' && <Description prRef={props.prRef} />}

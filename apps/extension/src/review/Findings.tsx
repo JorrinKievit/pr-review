@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { type DecisionOpinion, type Finding, type FindingStates, type PrRef, rankFindings, type Severity } from '@pr-review/domain'
+import { type DecisionOpinion, type Evidence, type Finding, type FindingStates, type PrRef, rankFindings, type Severity, type StackEntry } from '@pr-review/domain'
 import { AsyncResult } from 'effect/reactivity'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -7,6 +7,7 @@ import { useAtoms } from '../atoms.ts'
 import { failureOf } from '../result.ts'
 import { Button, Pill, Working } from '../ui/index.tsx'
 import { useDrafts } from './drafts.ts'
+import { useFileSheet } from './FileSheet.tsx'
 import { worstSeverity } from './items.ts'
 import { RuleDialog } from './RuleDialog.tsx'
 
@@ -25,7 +26,17 @@ export function VerdictPill({ opinion, states }: { opinion: DecisionOpinion; sta
 }
 
 /** The decision's opinion under its note: the author's case, then the findings, with a deeper look on the strongest model. */
-export function DecisionFindings(props: { prRef: PrRef; headSha: string; prNumber: number; decisionId: string; opinion: DecisionOpinion | undefined; states: FindingStates }) {
+export function DecisionFindings(props: {
+  prRef: PrRef
+  headSha: string
+  mergeBase: string
+  prNumber: number
+  /** The PRs in the stack, for a citation from another PR's head. */
+  stack: ReadonlyArray<StackEntry>
+  decisionId: string
+  opinion: DecisionOpinion | undefined
+  states: FindingStates
+}) {
   const { opinion, states } = props
   const [digging, setDigging] = useState(false)
   const findings = rankFindings(opinion?.findings ?? [], [props.prNumber])
@@ -105,11 +116,18 @@ function RestoreButton(props: { prRef: PrRef; headSha: string; findingId: string
   )
 }
 
-function FindingCard(props: { prRef: PrRef; headSha: string; finding: Finding; states: FindingStates }) {
+function FindingCard(props: { prRef: PrRef; headSha: string; mergeBase: string; prNumber: number; stack: ReadonlyArray<StackEntry>; finding: Finding; states: FindingStates }) {
   const f = props.finding
   const setState = useFindingState(props.prRef, props.headSha)
   const { add } = useDrafts(props.prRef)
+  const { open } = useFileSheet()
   const [ruling, setRuling] = useState(false)
+  /** A citation from another PR in the stack opens at that head, as a file this PR leaves alone. */
+  const openCitation = (e: Evidence) => {
+    const other = e.pr !== undefined && e.pr !== props.prNumber ? props.stack.find((s) => s.number === e.pr) : undefined
+    const headSha = other?.headSha ?? props.headSha
+    open({ path: e.path, line: e.line, side: e.ref === 'base' ? 'LEFT' : 'RIGHT', headSha, mergeBase: other ? headSha : props.mergeBase, citedBy: f.title })
+  }
   const post = () => {
     if (!f.anchor || !f.comment) return
     add({ path: f.anchor.path, line: f.anchor.line, side: 'RIGHT', body: f.comment, headSha: props.headSha })
@@ -132,10 +150,17 @@ function FindingCard(props: { prRef: PrRef; headSha: string; finding: Finding; s
           {f.evidence.map((e, i) =>
             e.ref === 'docs' ? (
               <li key={i} className="text-muted-foreground">{`${e.path}: ${e.quote}`}</li>
-            ) : (
+            ) : e.ref === 'related' ? (
               <li key={i} className="flex min-w-0 flex-col">
                 <code className="font-mono text-xs text-dim">{`${e.repo ? `${e.repo} ` : ''}${e.path}:${e.line}`}</code>
                 <code className="truncate font-mono text-xs">{e.quote}</code>
+              </li>
+            ) : (
+              <li key={i} className="flex min-w-0">
+                <button type="button" aria-label={`${e.path}:${e.line}`} onClick={() => openCitation(e)} title="Open the file on this line" className="group flex min-w-0 flex-col text-left">
+                  <code className="font-mono text-xs text-dim group-hover:text-foreground group-hover:underline">{`${e.path}:${e.line}`}</code>
+                  <code className="truncate font-mono text-xs">{e.quote}</code>
+                </button>
               </li>
             ),
           )}

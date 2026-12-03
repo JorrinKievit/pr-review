@@ -4,6 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process'
 import { Octokit, RequestError } from 'octokit'
 import { description } from './description.ts'
 import { measure } from './Perf.ts'
+import { loginPath } from './shellPath.ts'
 
 export const apiUrlFor = (host: string) => (host === 'github.com' ? 'https://api.github.com' : `https://${host}/api/v3`)
 
@@ -218,9 +219,11 @@ export class GitHub extends Context.Service<GitHub, { forHost(host: string): Eff
   static readonly layer = GitHub.layerWith((host) =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      // The browser starts the host on a bare PATH, where a Homebrew `gh` is missing.
+      const PATH = yield* Effect.promise(loginPath)
       const token = yield* Effect.scoped(
         Effect.gen(function* () {
-          const handle = yield* spawner.spawn(ChildProcess.make('gh', ['auth', 'token', '--hostname', host]))
+          const handle = yield* spawner.spawn(ChildProcess.make('gh', ['auth', 'token', '--hostname', host], PATH ? { env: { PATH }, extendEnv: true } : {}))
           const [out, code] = yield* Effect.all([Stream.mkString(Stream.decodeText(handle.stdout)), handle.exitCode], { concurrency: 'unbounded' })
           return code === 0 ? out.trim() : ''
         }),

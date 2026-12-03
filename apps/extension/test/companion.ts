@@ -20,6 +20,7 @@ export const fakeCompanion = (
   const handlers = ReviewRpcs.toLayer({
     Health: () => Effect.succeed({ version: '0.0.0' }),
     GetFilePatch: ({ path }) => Effect.succeed(`patch of ${path}`),
+    GetFileView: ({ path }) => Effect.succeed({ patch: `patch of ${path}`, inPr: true, window: null }),
     Sort: () => spaced(o.sortEvents).pipe(Stream.ensuring(Effect.sync(() => o.onSortEnd?.()))),
     Review: () => spaced(o.reviewEvents),
     Prepare: () => Effect.succeed(true),

@@ -42,6 +42,7 @@ export const StackEntry = Schema.Struct({
 export type StackEntry = typeof StackEntry.Type
 
 export const Side = Schema.Literals(['LEFT', 'RIGHT'])
+export type Side = typeof Side.Type
 
 export const Thread = Schema.Struct({
   id: Schema.Number,

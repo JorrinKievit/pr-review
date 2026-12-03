@@ -3,7 +3,7 @@ import { parsePatchFiles } from '@pierre/diffs'
 import { FileDiff } from '@pierre/diffs/react'
 import { type AskTarget, type Draft, type LineRange, type PrRef, type Thread, targetKey } from '@pr-review/domain'
 import { AsyncResult } from 'effect/reactivity'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAtoms } from '../atoms.ts'
 import { Spinner } from '../ui/index.tsx'
 import { narrowPatch } from './hunks.ts'
@@ -25,8 +25,32 @@ function selectionOf(range: { start: number; end: number; side?: string | undefi
   return { start: Math.min(range.start, range.end), end: Math.max(range.start, range.end), side, mode }
 }
 
+/** The line a citation points at, on its side of the diff. */
+export type Highlight = { side: Side; line: number }
+
+/** Selects the cited row in the diff's own DOM: a removed line by its old number, any other by its new one. */
+const rowSelector = (h: Highlight) => (h.side === 'LEFT' ? `[data-line-type="change-deletion"][data-line="${h.line}"]` : `[data-line="${h.line}"]:not([data-line-type="change-deletion"])`)
+
+/** The diff renders into a shadow root some time after mount, so the cited row is looked for until it is there. */
+function useScrollTo(container: React.RefObject<HTMLDivElement | null>, highlight: Highlight | undefined, ready: boolean) {
+  useEffect(() => {
+    if (!highlight || !ready) return
+    let tries = 0
+    const find = () => {
+      const roots = [...(container.current?.querySelectorAll('*') ?? [])].flatMap((el) => el.shadowRoot ?? [])
+      for (const root of roots) {
+        const row = root.querySelector(rowSelector(highlight))
+        if (row) return void row.scrollIntoView({ block: 'center' })
+      }
+      if (tries++ < 30) timer = setTimeout(find, 100)
+    }
+    let timer = setTimeout(find, 0)
+    return () => clearTimeout(timer)
+  }, [container, highlight?.side, highlight?.line, ready])
+}
+
 /**
- * One file's diff, narrowed to `ranges`. Comments and conversations sit under their lines; selecting lines
+ * One file's diff, fetched then rendered by `PatchView`. Comments and conversations sit under their lines; selecting lines
  * asks Claude, the + in the gutter starts a comment.
  */
 export function FileDiffView(props: {
@@ -45,17 +69,44 @@ export function FileDiffView(props: {
   /** Shown instead of the diff when there is none. */
   empty?: string
 }) {
-  const { patchAtom, chatsAtom } = useAtoms()
+  const { patchAtom } = useAtoms()
   const patch = useAtomValue(patchAtom(props.prRef, props.mergeBase, props.headSha, props.path, props.previous))
+  if (AsyncResult.isFailure(patch)) return <div className="rounded-lg border border-border bg-card px-3 py-2 text-destructive">Could not load {props.path}.</div>
+  if (!AsyncResult.isSuccess(patch))
+    return (
+      <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-muted-foreground">
+        <Spinner /> {props.path}
+      </div>
+    )
+  const { previous: _previous, empty, ...rest } = props
+  return <PatchView {...rest} patch={patch.value} empty={empty} />
+}
+
+/** A patch of one file, narrowed to `ranges`, with the notes under its lines. With `highlight` the cited row is marked and scrolled to. */
+export function PatchView(props: {
+  prRef: PrRef
+  mergeBase: string
+  headSha: string
+  path: string
+  patch: string
+  ranges: ReadonlyArray<LineRange>
+  threads: ReadonlyArray<Thread>
+  viewer: string
+  collapsed?: boolean | undefined
+  onToggle?: (() => void) | undefined
+  highlight?: Highlight | undefined
+  /** Shown instead of the diff when there is none. */
+  empty?: string | undefined
+}) {
+  const { chatsAtom } = useAtoms()
   const chats = useAtomValue(chatsAtom(props.prRef, props.headSha))
   const { drafts } = useDrafts(props.prRef)
   const [selection, setSelection] = useState<Selection>()
   const [whole, setWhole] = useState(false)
-  const narrowed = useMemo(
-    () => (AsyncResult.isSuccess(patch) && patch.value ? narrowPatch(patch.value, whole ? [] : props.ranges) : undefined),
-    [patch, props.ranges, whole],
-  )
+  const container = useRef<HTMLDivElement>(null)
+  const narrowed = useMemo(() => (props.patch ? narrowPatch(props.patch, whole ? [] : props.ranges) : undefined), [props.patch, props.ranges, whole])
   const file = useMemo(() => narrowed && parsePatchFiles(narrowed.patch)[0]?.files[0], [narrowed])
+  useScrollTo(container, props.highlight, file !== undefined)
   const notes = useMemo(() => {
     const byLine = new Map<string, Note>()
     const at = (side: Side, line: number) => {
@@ -82,26 +133,22 @@ export function FileDiffView(props: {
     return [...byLine.values()]
   }, [chats, drafts, selection, props.threads, props.path, props.mergeBase, props.headSha])
 
-  if (AsyncResult.isFailure(patch)) return <div className="rounded-lg border border-border bg-card px-3 py-2 text-destructive">Could not load {props.path}.</div>
-  if (!file)
-    return (
-      <div className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-muted-foreground">
-        {AsyncResult.isSuccess(patch) ? `${props.path}: ${props.empty ?? 'no textual changes'}` : <><Spinner /> {props.path}</>}
-      </div>
-    )
+  if (!file) return <div className="rounded-lg border border-border bg-card px-3 py-2 text-muted-foreground">{`${props.path}: ${props.empty ?? 'no textual changes'}`}</div>
   // The header lives in the diff's shadow DOM and takes no click handler, so clicks on it are caught here.
   const onHeaderClick = (e: React.MouseEvent) => {
     if (props.onToggle && e.nativeEvent.composedPath().some((n) => n instanceof Element && n.hasAttribute('data-diffs-header'))) props.onToggle()
   }
   return (
-    <div className="overflow-hidden rounded-lg border border-border" onClick={onHeaderClick}>
+    <div ref={container} className="overflow-hidden rounded-lg border border-border" onClick={onHeaderClick}>
       <FileDiff
         fileDiff={file}
         options={{
           diffStyle: 'unified',
           themeType: 'system',
           collapsed: props.collapsed ?? false,
-          ...(props.onToggle ? { unsafeCSS: '[data-diffs-header] { cursor: pointer; }' } : {}),
+          unsafeCSS: [props.onToggle ? '[data-diffs-header] { cursor: pointer; }' : '', props.highlight ? `${rowSelector(props.highlight)} { background: color-mix(in srgb, var(--color-warn) 25%, transparent); }` : '']
+            .filter(Boolean)
+            .join('\n'),
           stickyHeader: true,
           enableLineSelection: true,
           enableGutterUtility: true,

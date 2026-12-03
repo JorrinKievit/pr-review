@@ -28,8 +28,14 @@ function selectionOf(range: { start: number; end: number; side?: string | undefi
 /** The line a citation points at, on its side of the diff. */
 export type Highlight = { side: Side; line: number }
 
-/** Selects the cited row in the diff's own DOM: a removed line by its old number, any other by its new one. */
-const rowSelector = (h: Highlight) => (h.side === 'LEFT' ? `[data-line-type="change-deletion"][data-line="${h.line}"]` : `[data-line="${h.line}"]:not([data-line-type="change-deletion"])`)
+/**
+ * Selects the cited row in the diff's own DOM. A row carries its own side's number as `data-line`; an unchanged row also
+ * carries the other side's as `data-alt-line`. So an old number is a removed line, or an unchanged one by its alt number.
+ */
+const rowSelector = (h: Highlight) =>
+  h.side === 'LEFT'
+    ? `[data-line-type="change-deletion"][data-line="${h.line}"], [data-line-type="context"][data-alt-line="${h.line}"]`
+    : `[data-line="${h.line}"]:not([data-line-type="change-deletion"])`
 
 /** The diff renders into a shadow root some time after mount, so the cited row is looked for until it is there. */
 function useScrollTo(container: React.RefObject<HTMLDivElement | null>, highlight: Highlight | undefined, ready: boolean) {
@@ -95,6 +101,8 @@ export function PatchView(props: {
   collapsed?: boolean | undefined
   onToggle?: (() => void) | undefined
   highlight?: Highlight | undefined
+  /** False for a file GitHub takes no comments on: lines can still be asked about. */
+  commentable?: boolean | undefined
   /** Shown instead of the diff when there is none. */
   empty?: string | undefined
 }) {
@@ -151,7 +159,7 @@ export function PatchView(props: {
             .join('\n'),
           stickyHeader: true,
           enableLineSelection: true,
-          enableGutterUtility: true,
+          enableGutterUtility: props.commentable !== false,
           onGutterUtilityClick: (range) => setSelection(selectionOf(range, 'comment')),
           // Clicking the + also selects its line; that selection must not turn the comment back into a question.
           onLineSelectionEnd: (range) =>
@@ -181,7 +189,7 @@ export function PatchView(props: {
               <DraftNote key={d.id} prRef={props.prRef} draft={d} />
             ))}
             {n.chats.map((t) => (
-              <LineThread key={targetKey(t)} prRef={props.prRef} headSha={props.headSha} target={t} />
+              <LineThread key={targetKey(t)} prRef={props.prRef} headSha={props.headSha} target={t} commentable={props.commentable !== false} />
             ))}
             {n.active && (
               <LineThread
@@ -190,6 +198,7 @@ export function PatchView(props: {
                 headSha={props.headSha}
                 target={n.active.target}
                 active={n.active.mode}
+                commentable={props.commentable !== false}
                 onClose={() => setSelection(undefined)}
               />
             )}

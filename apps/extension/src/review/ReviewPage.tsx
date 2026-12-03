@@ -141,6 +141,8 @@ function Ready({ prRef, pr, review, sortError, focus, onProgress }: { prRef: PrR
   const pushBack = () => {
     if (!decision) return
     if (states[decision.id] !== 'pushed-back') verdict('pushed-back')
+    // The comment box opens on the item, so the sheet over it goes.
+    setSheet(undefined)
     setCommentingOn(decision.id)
   }
   const discuss = () => {

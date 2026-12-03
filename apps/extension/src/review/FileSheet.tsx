@@ -1,14 +1,14 @@
 import { useAtomValue } from '@effect/atom-react'
-import type { PrRef, PrView, Side } from '@pr-review/domain'
+import type { FileView, PrRef, PrView, Side } from '@pr-review/domain'
 import { AsyncResult } from 'effect/reactivity'
 import { motion } from 'motion/react'
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useState } from 'react'
 import { useAtoms } from '../atoms.ts'
 import { Pill, Spinner } from '../ui/index.tsx'
 import { PatchView } from './FileDiffView.tsx'
 
-/** A cited line to open: which file, at which commits, and which finding asked for it. */
-export type FileSheetTarget = { path: string; line: number; side: Side; headSha: string; mergeBase: string; citedBy: string }
+/** A cited line to open: which file (and its path before the PR moved it), at which commits, and which finding asked for it. */
+export type FileSheetTarget = { path: string; previous?: string | undefined; line: number; side: Side; headSha: string; mergeBase: string; citedBy: string; /** The file belongs to another PR of the stack: shown as is, no comments. */ other?: boolean | undefined }
 
 export const FileSheetContext = createContext<{ open: (t: FileSheetTarget) => void }>({ open: () => {} })
 export const useFileSheet = () => useContext(FileSheetContext)
@@ -19,8 +19,12 @@ export const useFileSheet = () => useContext(FileSheetContext)
  */
 export function FileSheet({ prRef, pr, target, onClose }: { prRef: PrRef; pr: PrView; target: FileSheetTarget; onClose: () => void }) {
   const { fileViewAtom } = useAtoms()
-  const view = useAtomValue(fileViewAtom(prRef, target.mergeBase, target.headSha, target.path, target.side, target.line))
-  const done = AsyncResult.isSuccess(view) ? view.value : undefined
+  const view = useAtomValue(fileViewAtom(prRef, target.mergeBase, target.headSha, target.path, target.previous, target.side, target.line))
+  // A second citation on the same file is a new read (the window may differ); the file in view stays up until it lands.
+  const [last, setLast] = useState<{ side: Side; view: FileView }>()
+  if (AsyncResult.isSuccess(view) && last?.view !== view.value) setLast({ side: target.side, view: view.value })
+  const held = last && last.side === target.side && (last.view.window === null || (target.line >= last.view.window.from && target.line <= last.view.window.to)) ? last.view : undefined
+  const done = AsyncResult.isSuccess(view) ? view.value : held
   const sha = target.side === 'LEFT' ? target.mergeBase : target.headSha
   const label = done
     ? done.window
@@ -80,6 +84,7 @@ export function FileSheet({ prRef, pr, target, onClose }: { prRef: PrRef; pr: Pr
               threads={pr.threads}
               viewer={pr.viewer}
               highlight={{ side: target.side, line: target.line }}
+              commentable={done.inPr && !target.other}
               empty="nothing to show"
             />
           )}

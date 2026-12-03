@@ -24,7 +24,8 @@ const column = 'mx-2.5 my-1.5 flex flex-col gap-1.5 font-sans text-base whitespa
  * A conversation with Claude about some lines, under them like a review thread. Started from a selection it
  * opens with tabs: ask Claude, or write a comment for the review.
  */
-export function LineThread(props: { prRef: PrRef; headSha: string; target: Lines; active?: Mode; onClose?: () => void }) {
+export function LineThread(props: { prRef: PrRef; headSha: string; target: Lines; active?: Mode; /** False where GitHub takes no comments: only the question side is offered. */ commentable?: boolean; onClose?: () => void }) {
+  const commentable = props.commentable !== false
   const { turns, busy, failed, send } = useConversation(props.prRef, props.headSha, props.target)
   const [question, setQuestion] = useState('')
   const [hidden, setHidden] = useState(false)
@@ -50,7 +51,7 @@ export function LineThread(props: { prRef: PrRef; headSha: string; target: Lines
     <div className={box}>
       {props.active ? (
         <div role="tablist" className="mb-2 flex items-center gap-1 text-sm">
-          {(['ask', 'comment'] as const).map((m) => (
+          {(commentable ? (['ask', 'comment'] as const) : (['ask'] as const)).map((m) => (
             <button
               key={m}
               type="button"
@@ -107,7 +108,7 @@ export function LineThread(props: { prRef: PrRef; headSha: string; target: Lines
             placeholder={turns.length ? 'Ask a follow-up…' : `Ask Claude about ${span(props.target)}…`}
             className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-sm outline-none focus:border-primary"
           />
-          {answered && !answered.streaming && (
+          {commentable && answered && !answered.streaming && (
             <Button size="xs" variant="outline" onClick={() => comment(answered.answer)}>
               Comment with this answer
             </Button>

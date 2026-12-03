@@ -174,7 +174,7 @@ export function ItemView(props: {
       ) : (
         opinionId !== undefined &&
         props.opinion && (
-          <DecisionFindings prRef={props.prRef} headSha={pr.headSha} mergeBase={pr.mergeBase} prNumber={pr.number} stack={pr.stack} decisionId={opinionId} opinion={take} states={props.opinion.states} />
+          <DecisionFindings prRef={props.prRef} headSha={pr.headSha} mergeBase={pr.mergeBase} prNumber={pr.number} stack={pr.stack} files={pr.files} decisionId={opinionId} opinion={take} states={props.opinion.states} />
         )
       )}
       {item.kind === 'trusted' && <p className="mb-3 text-muted-foreground">{item.group.why}</p>}

@@ -37,6 +37,7 @@ type MockProps = {
     onLineSelectionEnd: (r: { start: number; end: number; side: string; endSide: string }) => void
     onGutterUtilityClick: (r: { start: number; end: number; side: string }) => void
     unsafeCSS?: string
+    enableGutterUtility?: boolean
   }
   lineAnnotations: unknown[]
   renderAnnotation: (a: unknown) => ReactNode
@@ -47,7 +48,7 @@ vi.mock('@pierre/diffs/react', () => ({
     <div>
       <div data-diffs-header="">
         {renderHeaderPrefix?.(fileDiff)}
-        <div data-testid="file" data-collapsed={String(options.collapsed ?? false)} data-css={options.unsafeCSS ?? ''}>
+        <div data-testid="file" data-collapsed={String(options.collapsed ?? false)} data-css={options.unsafeCSS ?? ''} data-gutter={String(options.enableGutterUtility ?? false)}>
           {fileDiff.name}
         </div>
       </div>
@@ -149,7 +150,7 @@ const renderPage = (
   const setStates: unknown[] = []
   const patches: string[] = []
   const bases: string[] = []
-  const fileViews: Array<{ path: string; side: string; line: number; headSha: string; mergeBase: string }> = []
+  const fileViews: Array<{ path: string; previous?: string | undefined; side: string; line: number; headSha: string; mergeBase: string }> = []
   // Like the companion: the review carries the sort, and the opinion cached when it is done.
   const toReview = (e: SortEvent): ReviewEvent =>
     e._tag === 'Running'
@@ -966,6 +967,7 @@ describe('file sheet', () => {
           id: 'f1', decisionId: 'one', severity: 'blocks', title: 'Repeats the checker',
           evidence: [
             { ref: 'head', path: 'api.ts', line: 2, quote: 'two' },
+            { ref: 'head', path: 'api.ts', line: 1, quote: 'one' },
             { ref: 'base', path: 'src/client.ts', line: 4, quote: 'export const client = make()' },
             { ref: 'docs', path: 'TanStack Query', line: 0, quote: 'one QueryClient per app' },
           ],
@@ -1001,6 +1003,50 @@ describe('file sheet', () => {
     expect(fileViews.at(-1)).toMatchObject({ path: 'src/client.ts', side: 'LEFT', line: 4 })
     const file = await within(dialog).findByTestId('file', {}, { timeout: 3000 })
     expect(file.dataset.css).toContain('[data-line-type="change-deletion"][data-line="4"]')
+    // An unchanged line keeps its old number beside the new one; a window or a file outside the PR has only such rows.
+    expect(file.dataset.css).toContain('[data-line-type="context"][data-alt-line="4"]')
+  })
+
+  test('a second citation on the open file moves the highlight without reloading the file', async () => {
+    const { fileViews } = renderPage({ opinion: { cached: cited } })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    const dialog = await sheet('api.ts')
+    const file = await within(dialog).findByTestId('file', {}, { timeout: 3000 })
+    await userEvent.click(screen.getByRole('button', { name: 'api.ts:1' }))
+    await waitFor(() => expect(within(dialog).getByTestId('file').dataset.css).toContain('[data-line="1"]:not('))
+    expect(within(dialog).getByTestId('file')).toBe(file)
+    expect(fileViews).toHaveLength(2)
+  })
+
+  test('a renamed file is asked for with its old path', async () => {
+    const { fileViews } = renderPage({ opinion: { cached: cited }, getPr: () => Effect.succeed({ ...pr, files: [{ path: 'api.ts', previous: 'old.ts', additions: 1, deletions: 0 }, ...pr.files.slice(1)] }) })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    await sheet('api.ts')
+    await waitFor(() => expect(fileViews.at(-1)).toMatchObject({ path: 'api.ts', previous: 'old.ts' }))
+  })
+
+  test('a file outside the PR takes questions but no comments', async () => {
+    renderPage({ opinion: { cached: cited }, fileView: (p) => ({ patch: patch(p.path), inPr: false, window: null }) })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    const dialog = await sheet('api.ts')
+    const file = await within(dialog).findByTestId('file', {}, { timeout: 3000 })
+    expect(file.dataset.gutter).toBe('false')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'select deleted line in api.ts' }))
+    expect(within(dialog).getByRole('textbox', { name: 'Ask Claude' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('tab', { name: 'Comment' })).toBeNull()
+  })
+
+  test('p closes the sheet so the comment box is in view', async () => {
+    renderPage({ opinion: { cached: cited } })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    await sheet('api.ts')
+    await userEvent.keyboard('p')
+    expect(screen.queryByRole('dialog', { name: 'api.ts' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('textbox', { name: 'Comment' })).toBeInTheDocument()
   })
 
   test('a file outside the PR says so', async () => {

@@ -24,7 +24,7 @@ export class ReviewRpcs extends RpcGroup.make(
   }),
   /** A cited file for the file sheet: the full-context diff when the PR changes it, else the file at the cited side's commit; big files windowed around `line`. */
   Rpc.make('GetFileView', {
-    payload: { ref: PrRef, mergeBase: Schema.String, headSha: Schema.String, path: Schema.String, side: Side, line: Schema.Number },
+    payload: { ref: PrRef, mergeBase: Schema.String, headSha: Schema.String, path: Schema.String, previous: Schema.optionalKey(Schema.String), side: Side, line: Schema.Number },
     success: FileView,
     error: Schema.Union([RepoNotConfigured, GitError, CompanionUnavailable]),
   }),

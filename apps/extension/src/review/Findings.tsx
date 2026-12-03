@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomSet, useAtomValue } from '@effect/atom-react'
-import { type DecisionOpinion, type Evidence, type Finding, type FindingStates, type PrRef, rankFindings, type Severity, type StackEntry } from '@pr-review/domain'
+import { type DecisionOpinion, type Evidence, type FileStat, type Finding, type FindingStates, type PrRef, rankFindings, type Severity, type StackEntry } from '@pr-review/domain'
 import { AsyncResult } from 'effect/reactivity'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -33,6 +33,8 @@ export function DecisionFindings(props: {
   prNumber: number
   /** The PRs in the stack, for a citation from another PR's head. */
   stack: ReadonlyArray<StackEntry>
+  /** The PR's files, for the path a cited file had before the PR moved it. */
+  files: ReadonlyArray<FileStat>
   decisionId: string
   opinion: DecisionOpinion | undefined
   states: FindingStates
@@ -116,7 +118,7 @@ function RestoreButton(props: { prRef: PrRef; headSha: string; findingId: string
   )
 }
 
-function FindingCard(props: { prRef: PrRef; headSha: string; mergeBase: string; prNumber: number; stack: ReadonlyArray<StackEntry>; finding: Finding; states: FindingStates }) {
+function FindingCard(props: { prRef: PrRef; headSha: string; mergeBase: string; prNumber: number; stack: ReadonlyArray<StackEntry>; files: ReadonlyArray<FileStat>; finding: Finding; states: FindingStates }) {
   const f = props.finding
   const setState = useFindingState(props.prRef, props.headSha)
   const { add } = useDrafts(props.prRef)
@@ -126,7 +128,8 @@ function FindingCard(props: { prRef: PrRef; headSha: string; mergeBase: string; 
   const openCitation = (e: Evidence) => {
     const other = e.pr !== undefined && e.pr !== props.prNumber ? props.stack.find((s) => s.number === e.pr) : undefined
     const headSha = other?.headSha ?? props.headSha
-    open({ path: e.path, line: e.line, side: e.ref === 'base' ? 'LEFT' : 'RIGHT', headSha, mergeBase: other ? headSha : props.mergeBase, citedBy: f.title })
+    const previous = other ? undefined : props.files.find((file) => file.path === e.path)?.previous
+    open({ path: e.path, previous, line: e.line, side: e.ref === 'base' ? 'LEFT' : 'RIGHT', headSha, mergeBase: other ? headSha : props.mergeBase, citedBy: f.title, other: other !== undefined })
   }
   const post = () => {
     if (!f.anchor || !f.comment) return

@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest'
-import { AgentError, type AgentOpinion, type AgentSort, type Decision, type FileStat, ReviewRejected, ReviewRpcs, RepoNotConfigured, type StackEntry } from '@pr-review/domain'
+import { AgentError, type AgentOpinion, type AgentSort, type Decision, type FileStat, GitError, ReviewRejected, ReviewRpcs, RepoNotConfigured, type StackEntry } from '@pr-review/domain'
 import { NodeServices } from '@effect/platform-node'
 import { Effect, Fiber, Layer, Logger, Stream, Tracer } from 'effect'
 import { writeFileSync } from 'node:fs'
@@ -154,6 +154,25 @@ describe('handlers', () => {
       const v = yield* c.GetFileView({ ref, mergeBase: 'MB1', headSha: 'HEAD1', path: 'src/gone.ts', side: 'LEFT', line: 1 })
       assert.isTrue(v.inPr)
       assert.strictEqual(v.patch, 'full diff')
+    }).pipe(Effect.scoped))
+
+  it.effect('GetFileView for a renamed file diffs both paths and reads the old side at the old path', () =>
+    Effect.gen(function* () {
+      const git = fakeGit({ diff: 'rename diff', show: { 'MB1:old.ts': 'old\n' }, changed: ['old.ts', 'api.ts'] })
+      const c = yield* setup({ git }).client
+      const v = yield* c.GetFileView({ ref, mergeBase: 'MB1', headSha: 'HEAD1', path: 'api.ts', previous: 'old.ts', side: 'LEFT', line: 1 })
+      assert.strictEqual(v.patch, 'rename diff')
+      assert.deepStrictEqual(git.diffPaths.at(-1), ['old.ts', 'api.ts'])
+    }).pipe(Effect.scoped))
+
+  it.effect('GetFileView tries the changed paths again after a git failure', () =>
+    Effect.gen(function* () {
+      let calls = 0
+      const git = fakeGit({ diff: 'full diff', show: 'x\n', changed: () => (calls++ === 0 ? Effect.fail(new GitError({ message: 'index.lock' })) : Effect.succeed(['src/a.ts'])) })
+      const c = yield* setup({ git }).client
+      assert.instanceOf(yield* Effect.flip(c.GetFileView({ ref, mergeBase: 'MB1', headSha: 'HEAD1', path: 'src/a.ts', side: 'RIGHT', line: 1 })), GitError)
+      const v = yield* c.GetFileView({ ref, mergeBase: 'MB1', headSha: 'HEAD1', path: 'src/a.ts', side: 'RIGHT', line: 1 })
+      assert.isTrue(v.inPr)
     }).pipe(Effect.scoped))
 
   it.effect('GetFileView windows a file above 5,000 lines', () =>

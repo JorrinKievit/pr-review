@@ -103,7 +103,7 @@ export const fakeAgent = (
 
 export const overviewReply: StackOverview = { summary: 's', tables: [], modules: [], endpoints: [], sharedLayers: [] }
 
-export const fakeGit = (o: { files?: FileStat[]; /** A `GitError` from the function fails that diff. */ diff?: string | ((from: string, to: string, paths: ReadonlyArray<string>) => string | GitError); /** One text for every file, or texts keyed `ref:path` (others fail). */ show?: string | Record<string, string>; rules?: string[]; /** What `changedPaths` answers. */ changed?: string[] } = {}) => {
+export const fakeGit = (o: { files?: FileStat[]; /** A `GitError` from the function fails that diff. */ diff?: string | ((from: string, to: string, paths: ReadonlyArray<string>) => string | GitError); /** One text for every file, or texts keyed `ref:path` (others fail). */ show?: string | Record<string, string>; rules?: string[]; /** What `changedPaths` answers, or how. */ changed?: string[] | (() => Effect.Effect<string[], GitError>) } = {}) => {
   const diffPaths: Array<ReadonlyArray<string>> = []
   const diffContexts: Array<number | undefined> = []
   const shown: string[] = []
@@ -113,7 +113,7 @@ export const fakeGit = (o: { files?: FileStat[]; /** A `GitError` from the funct
     Git.of({
       dir: () => '/cache/repo.git',
       ensureClone: () => Effect.void,
-      changedPaths: () => Effect.succeed(o.changed ?? []),
+      changedPaths: () => (typeof o.changed === 'function' ? o.changed() : Effect.succeed(o.changed ?? [])),
       grep: () => Effect.succeed([]),
       log: () => Effect.succeed(''),
       addTree: () => Effect.void,

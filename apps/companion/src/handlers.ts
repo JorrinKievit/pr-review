@@ -1,6 +1,6 @@
 import { AgentError, AgentRule, type ArchitectureEvent, type ArchitectureMap, appendPatch, inGuidance, opinionsMode, ruleBranch, ruleTitle, type Decision, type DecisionState, type DeeperEvent, type DecisionOpinion, type DecisionStates, type Draft, type FindingStates, type OpinionEvent, type PrOpinion, type PrRef, type Rereview, type ReviewEvent, ReviewRpcs, type SortResult, type SortEvent, type StackEntry, type StackEntryStatus, type StackEvent, type StackOpinion, type StackOpinionEvent, targetKey } from '@pr-review/domain'
 import { readFileSync } from 'node:fs'
-import { Cache, Cause, Clock, Effect, Exit, Fiber, Layer, Option, Queue, type Scope, Stream } from 'effect'
+import { Cache, Cause, Clock, Duration, Effect, Exit, Fiber, Layer, Option, Queue, type Scope, Stream } from 'effect'
 import { RpcMiddleware } from 'effect/rpc'
 import { PersistedCache } from 'effect/persistence'
 import { Asker } from './Asker.ts'
@@ -124,7 +124,8 @@ export const HandlersLive = ReviewRpcs.toLayer(
         const [repoKey, mergeBase, headSha] = key.split(' ') as [string, string, string]
         return git.changedPaths(repoKey, mergeBase, headSha)
       },
-      { capacity: 50 },
+      // A failed lookup (a lock, objects not fetched yet) is asked again next time.
+      { capacity: 50, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) },
     )
 
     const statesFor = (ref: PrRef, headSha: string) =>
@@ -308,18 +309,19 @@ export const HandlersLive = ReviewRpcs.toLayer(
       GetFilePatch: ({ ref, mergeBase, headSha, path, previous }) =>
         Effect.andThen(config.repo(repoKeyOf(ref)), storeFailuresDie(patches.get(new PatchKey({ repoKey: repoKeyOf(ref), mergeBase, headSha, path, previous })))),
 
-      GetFileView: ({ ref, mergeBase, headSha, path, side, line }) =>
+      GetFileView: ({ ref, mergeBase, headSha, path, previous, side, line }) =>
         Effect.gen(function* () {
           const repoKey = repoKeyOf(ref)
           yield* config.repo(repoKey)
           const inPr = (yield* Cache.get(changedPaths, `${repoKey} ${mergeBase} ${headSha}`)).includes(path)
-          const text = yield* git.show(repoKey, side === 'LEFT' ? mergeBase : headSha, path)
+          // The old side of a moved file is at its old path.
+          const text = yield* (side === 'LEFT' ? git.show(repoKey, mergeBase, previous ?? path) : git.show(repoKey, headSha, path))
           if (linesOf(text).length > WINDOW_CAP) {
             const w = windowOf(text, line)
             return { patch: contextPatch(path, `${w.lines.join('\n')}\n`, w.from), inPr, window: { from: w.from, to: w.to, total: w.total } }
           }
           if (!inPr) return { patch: contextPatch(path, text), inPr, window: null }
-          const patch = yield* storeFailuresDie(patches.get(new PatchKey({ repoKey, mergeBase, headSha, path, context: FULL_CONTEXT })))
+          const patch = yield* storeFailuresDie(patches.get(new PatchKey({ repoKey, mergeBase, headSha, path, previous, context: FULL_CONTEXT })))
           return { patch, inPr, window: null }
         }),
 

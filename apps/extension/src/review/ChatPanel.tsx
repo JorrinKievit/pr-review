@@ -2,9 +2,9 @@ import type { Decision, PrRef } from '@pr-review/domain'
 import { useEffect, useRef, useState } from 'react'
 import { Streamdown } from 'streamdown'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '../components/ui/input-group.tsx'
-import { Message, MessageContent } from '../components/ui/message.tsx'
 import { MessageScroller, MessageScrollerContent, MessageScrollerProvider, MessageScrollerViewport } from '../components/ui/message-scroller.tsx'
 import { Kbd, Spinner } from '../ui/index.tsx'
+import { Bubble } from './Bubble.tsx'
 import { useConversation } from './conversation.ts'
 
 /** Questions about the whole decision; the companion resumes one Claude session per decision. */
@@ -33,14 +33,8 @@ export function ChatPanel(props: { prRef: PrRef; headSha: string; decision: Deci
               const text = t.answer
               return (
                 <div key={i} className="flex flex-col gap-2">
-                  <Message align="end">
-                    <MessageContent className="rounded-lg border border-border px-2.5 py-1.5 text-foreground">{t.question}</MessageContent>
-                  </Message>
-                  <Message>
-                    <MessageContent className="rounded-lg bg-accent px-2.5 py-1.5 text-muted-foreground">
-                      {text ? <Streamdown className="text-sm">{text}</Streamdown> : <Spinner className="size-3" />}
-                    </MessageContent>
-                  </Message>
+                  <Bubble mine>{t.question}</Bubble>
+                  <Bubble mine={false}>{text ? <Streamdown className="text-sm">{text}</Streamdown> : <Spinner className="size-3" />}</Bubble>
                 </div>
               )
             })}

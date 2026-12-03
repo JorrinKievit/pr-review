@@ -9,6 +9,7 @@ import {
   type DecisionOpinion,
   type DeeperEvent,
   type Draft,
+  type FileView,
   type Finding,
   type FindingStates,
   type OpinionEvent,
@@ -35,6 +36,8 @@ type MockProps = {
   options: {
     onLineSelectionEnd: (r: { start: number; end: number; side: string; endSide: string }) => void
     onGutterUtilityClick: (r: { start: number; end: number; side: string }) => void
+    unsafeCSS?: string
+    enableGutterUtility?: boolean
   }
   lineAnnotations: unknown[]
   renderAnnotation: (a: unknown) => ReactNode
@@ -45,7 +48,7 @@ vi.mock('@pierre/diffs/react', () => ({
     <div>
       <div data-diffs-header="">
         {renderHeaderPrefix?.(fileDiff)}
-        <div data-testid="file" data-collapsed={String(options.collapsed ?? false)}>
+        <div data-testid="file" data-collapsed={String(options.collapsed ?? false)} data-css={options.unsafeCSS ?? ''} data-gutter={String(options.enableGutterUtility ?? false)}>
           {fileDiff.name}
         </div>
       </div>
@@ -131,11 +134,15 @@ const renderPage = (
     architecture?: ArchitectureMap
     /** How many map runs fail before one works. */
     architectureFails?: number
+    /** What the companion answers for a cited file; by default a patch of the path, in the PR. */
+    fileView?: (p: { path: string; side: string; line: number }) => FileView
+    /** What the reviewer did with findings before the page opens. */
+    findingStates?: FindingStates
   } = {},
 ) => {
   let drafts: ReadonlyArray<Draft> = []
   let stored = o.opinion?.cached
-  let findingStates: FindingStates = {}
+  let findingStates: FindingStates = o.findingStates ?? {}
   const opinionRuns: boolean[] = []
   const stateCalls: unknown[] = []
   const ruleTexts: string[] = []
@@ -145,6 +152,7 @@ const renderPage = (
   const setStates: unknown[] = []
   const patches: string[] = []
   const bases: string[] = []
+  const fileViews: Array<{ path: string; previous?: string | undefined; side: string; line: number; headSha: string; mergeBase: string }> = []
   // Like the companion: the review carries the sort, and the opinion cached when it is done.
   const toReview = (e: SortEvent): ReviewEvent =>
     e._tag === 'Running'
@@ -162,6 +170,7 @@ const renderPage = (
       GetPr: o.getPr ?? (() => Effect.succeed(pr)),
       Review: () => (reviewCalls++, o.review ?? (o.sort ?? Stream.concat(Stream.make(done), Stream.never)).pipe(Stream.map(toReview))),
       GetFilePatch: ({ path, previous, mergeBase }) => Effect.sync(() => (patches.push(previous ? `${previous} => ${path}` : path), bases.push(mergeBase), patch(path))),
+      GetFileView: (p) => Effect.sync(() => (fileViews.push(p), o.fileView?.(p) ?? { patch: patch(p.path), inPr: true, window: null })),
       SetState: (p) => Effect.sync(() => void setStates.push(p)),
       // Like the companion: an answered question joins its target's conversation.
       Ask: (p) => {
@@ -237,7 +246,7 @@ const renderPage = (
       </AtomsContext.Provider>
     </RegistryProvider>,
   )
-  return { setStates, patches, bases, drafts: () => drafts, reviews, opinionRuns, stateCalls, ruleTexts, architectureCalls, reviewCalls: () => reviewCalls }
+  return { setStates, patches, bases, fileViews, drafts: () => drafts, reviews, opinionRuns, stateCalls, ruleTexts, architectureCalls, reviewCalls: () => reviewCalls }
 }
 
 const heading = (name: string) => screen.findByRole('heading', { name }, { timeout: 3000 })
@@ -948,4 +957,152 @@ test('a review opened while the sort is still writing shows each decision it add
   await act(async () => void Effect.runSync(Deferred.succeed(gate, undefined)))
   await userEvent.keyboard('j')
   expect(await heading('Decision two')).toBeInTheDocument()
+})
+
+describe('file sheet', () => {
+  /** Decision one blocks, so the page opens on it; its finding cites a line in the PR and one in a file it leaves alone. */
+  const cited: PrOpinion = {
+    ...opinion,
+    decisions: [
+      decisionOpinion('one', [
+        finding({
+          id: 'f1', decisionId: 'one', severity: 'blocks', title: 'Repeats the checker',
+          evidence: [
+            { ref: 'head', path: 'api.ts', line: 2, quote: 'two' },
+            { ref: 'head', path: 'api.ts', line: 1, quote: 'one' },
+            { ref: 'base', path: 'src/client.ts', line: 4, quote: 'export const client = make()' },
+            { ref: 'docs', path: 'TanStack Query', line: 0, quote: 'one QueryClient per app' },
+          ],
+          alternative: 'Let the check own it.', comment: 'Could the check produce this?', anchor: { path: 'api.ts', line: 2 },
+        }),
+      ]),
+      decisionOpinion('two', [
+        finding({ id: 'f2', decisionId: 'two', severity: 'ask', title: 'Also on this file', evidence: [{ ref: 'head', path: 'api.ts', line: 1, quote: 'one' }] }),
+        finding({ id: 'f3', decisionId: 'two', severity: 'ask', title: 'Dismissed one', evidence: [{ ref: 'head', path: 'api.ts', line: 1, quote: 'one' }] }),
+      ]),
+    ],
+  }
+  const sheet = (path: string) => screen.findByRole('dialog', { name: path }, { timeout: 3000 })
+
+  test('opens a cited file on its line and closes on escape', async () => {
+    const { fileViews } = renderPage({ opinion: { cached: cited } })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    const dialog = await sheet('api.ts')
+    expect(within(within(dialog).getByRole('banner')).getByText('Repeats the checker')).toBeInTheDocument()
+    expect(within(dialog).getByText('at head')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', 'https://github.com/acme/core/blob/HEAD1/api.ts#L2')
+    expect(fileViews.at(-1)).toMatchObject({ path: 'api.ts', side: 'RIGHT', line: 2, headSha: 'HEAD1', mergeBase: 'MB' })
+    const file = await within(dialog).findByTestId('file', {}, { timeout: 3000 })
+    expect(file.dataset.css).toContain('[data-line="2"]:not([data-line-type="change-deletion"])')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog', { name: 'api.ts' })).not.toBeInTheDocument()
+  })
+
+  test('a base citation reads the old side and says so', async () => {
+    const { fileViews } = renderPage({ opinion: { cached: cited } })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'src/client.ts:4' }, { timeout: 3000 }))
+    const dialog = await sheet('src/client.ts')
+    expect(within(dialog).getByText('before the change')).toBeInTheDocument()
+    expect(within(dialog).getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', 'https://github.com/acme/core/blob/MB/src/client.ts#L4')
+    expect(fileViews.at(-1)).toMatchObject({ path: 'src/client.ts', side: 'LEFT', line: 4 })
+    const file = await within(dialog).findByTestId('file', {}, { timeout: 3000 })
+    expect(file.dataset.css).toContain('[data-line-type="change-deletion"][data-line="4"]')
+    // An unchanged line keeps its old number beside the new one; a window or a file outside the PR has only such rows.
+    expect(file.dataset.css).toContain('[data-line-type="context"][data-alt-line="4"]')
+  })
+
+  test('a second citation on the open file moves the highlight without reloading the file', async () => {
+    const { fileViews } = renderPage({ opinion: { cached: cited } })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    const dialog = await sheet('api.ts')
+    const file = await within(dialog).findByTestId('file', {}, { timeout: 3000 })
+    await userEvent.click(screen.getByRole('button', { name: 'api.ts:1' }))
+    await waitFor(() => expect(within(dialog).getByTestId('file').dataset.css).toContain('[data-line="1"]:not('))
+    expect(within(dialog).getByTestId('file')).toBe(file)
+    expect(fileViews).toHaveLength(2)
+  })
+
+  test('a renamed file is asked for with its old path', async () => {
+    const { fileViews } = renderPage({ opinion: { cached: cited }, getPr: () => Effect.succeed({ ...pr, files: [{ path: 'api.ts', previous: 'old.ts', additions: 1, deletions: 0 }, ...pr.files.slice(1)] }) })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    await sheet('api.ts')
+    await waitFor(() => expect(fileViews.at(-1)).toMatchObject({ path: 'api.ts', previous: 'old.ts' }))
+  })
+
+  test('a file outside the PR takes questions but no comments', async () => {
+    renderPage({ opinion: { cached: cited }, fileView: (p) => ({ patch: patch(p.path), inPr: false, window: null }) })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    const dialog = await sheet('api.ts')
+    const file = await within(dialog).findByTestId('file', {}, { timeout: 3000 })
+    expect(file.dataset.gutter).toBe('false')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'select deleted line in api.ts' }))
+    expect(within(dialog).getByRole('textbox', { name: 'Ask Claude' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('tab', { name: 'Comment' })).toBeNull()
+  })
+
+  test('p closes the sheet so the comment box is in view', async () => {
+    renderPage({ opinion: { cached: cited } })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    await sheet('api.ts')
+    await userEvent.keyboard('p')
+    expect(screen.queryByRole('dialog', { name: 'api.ts' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('textbox', { name: 'Comment' })).toBeInTheDocument()
+  })
+
+  test('a file outside the PR says so', async () => {
+    renderPage({ opinion: { cached: cited }, fileView: (p) => ({ patch: patch(p.path), inPr: false, window: null }) })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    expect(await within(await sheet('api.ts')).findByText('not changed by this PR', {}, { timeout: 3000 })).toBeInTheDocument()
+  })
+
+  test('a window says which lines it shows', async () => {
+    renderPage({ opinion: { cached: cited }, fileView: (p) => ({ patch: patch(p.path), inPr: true, window: { from: 2850, to: 3150, total: 6000 } }) })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    expect(await within(await sheet('api.ts')).findByText('Lines 2850–3150 of 6000', {}, { timeout: 3000 })).toBeInTheDocument()
+  })
+
+  test('j closes the sheet and the comment box and moves on', async () => {
+    renderPage({ opinion: { cached: cited } })
+    await heading('Decision one')
+    await userEvent.keyboard('p')
+    expect(await screen.findByRole('textbox', { name: 'Comment' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    await sheet('api.ts')
+    await userEvent.keyboard('j')
+    expect(screen.queryByRole('dialog', { name: 'api.ts' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Comment' })).not.toBeInTheDocument()
+    await heading('Decision two')
+  })
+
+  test("the findings that cite the file sit under their lines as Claude's bubbles", async () => {
+    const { drafts, stateCalls } = renderPage({ opinion: { cached: cited }, findingStates: { f3: 'dismissed' } })
+    await heading('Decision one')
+    await userEvent.click(await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 }))
+    const dialog = await sheet('api.ts')
+    // Two citations of f1 on this file, one of f2 from the other decision; the dismissed f3 stays out.
+    const bubbles = await within(dialog).findAllByRole('article', { name: /Claude:/ }, { timeout: 3000 })
+    expect(bubbles.map((b) => b.getAttribute('aria-label'))).toEqual(['Claude: Repeats the checker', 'Claude: Repeats the checker', 'Claude: Also on this file'])
+    expect(within(bubbles[0]!).getByText('take f1')).toBeInTheDocument()
+    expect(within(bubbles[0]!).getByText('Let the check own it.')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Dismissed one')).toBeNull()
+    await userEvent.click(within(bubbles[0]!).getByRole('button', { name: 'Use as comment' }))
+    await waitFor(() => expect(drafts()).toEqual([expect.objectContaining({ path: 'api.ts', line: 2, body: 'Could the check produce this?' })]))
+    expect(stateCalls).toContainEqual(expect.objectContaining({ findingId: 'f1', state: 'posted' }))
+  })
+
+  test('docs evidence is not a link', async () => {
+    renderPage({ opinion: { cached: cited } })
+    await heading('Decision one')
+    await screen.findByRole('button', { name: 'api.ts:2' }, { timeout: 3000 })
+    expect(screen.getByText('TanStack Query: one QueryClient per app')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /TanStack/ })).toBeNull()
+  })
 })

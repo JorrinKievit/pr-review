@@ -72,8 +72,9 @@ export class ArchitectureKey extends Persistable.Class<{
   error: errors,
 }) {}
 
-export class PatchKey extends Persistable.Class<{ payload: { repoKey: string; mergeBase: string; headSha: string; path: string; previous?: string | undefined } }>()('PatchKey', {
-  primaryKey: (k) => digest(`${k.repoKey} ${k.mergeBase}..${k.headSha} ${k.previous ? `${k.previous} => ` : ''}${k.path}`),
+/** `context` is the lines of context asked for; absent, git's default. */
+export class PatchKey extends Persistable.Class<{ payload: { repoKey: string; mergeBase: string; headSha: string; path: string; previous?: string | undefined; context?: number | undefined } }>()('PatchKey', {
+  primaryKey: (k) => digest(`${k.repoKey} ${k.mergeBase}..${k.headSha} ${k.previous ? `${k.previous} => ` : ''}${k.path}${k.context === undefined ? '' : ` -U${k.context}`}`),
   success: Schema.String,
   error: GitError,
 }) {}

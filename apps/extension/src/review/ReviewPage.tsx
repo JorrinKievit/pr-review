@@ -14,6 +14,7 @@ import { Sidebar } from '../shell/Sidebar.tsx'
 import { TopBar } from '../shell/TopBar.tsx'
 import { Button, Spinner } from '../ui/index.tsx'
 import { ChatPanel } from './ChatPanel.tsx'
+import { FileSheet, FileSheetContext, type FileSheetTarget } from './FileSheet.tsx'
 import { buildItems, isOpen, type Item, itemId, itemsOf, nextOpen, stackMoved, startAt } from './items.ts'
 import { ItemView } from './ItemView.tsx'
 import { Preparing } from './Preparing.tsx'
@@ -99,6 +100,7 @@ function Ready({ prRef, pr, review, sortError, focus, onProgress }: { prRef: PrR
   const [chatOpen, setChatOpen] = useState(false)
   const [chatFocus, setChatFocus] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [sheet, setSheet] = useState<FileSheetTarget>()
 
   const states: DecisionStates = useMemo(() => {
     const merged: Record<string, DecisionState> = { ...review?.state }
@@ -117,6 +119,7 @@ function Ready({ prRef, pr, review, sortError, focus, onProgress }: { prRef: PrR
   const select = (i: number) => {
     setSelectedKey(items[Math.max(0, Math.min(items.length - 1, i))]!.key)
     setCommentingOn(undefined)
+    setSheet(undefined)
   }
 
   const verdict = (state: DecisionState) => {
@@ -138,6 +141,8 @@ function Ready({ prRef, pr, review, sortError, focus, onProgress }: { prRef: PrR
   const pushBack = () => {
     if (!decision) return
     if (states[decision.id] !== 'pushed-back') verdict('pushed-back')
+    // The comment box opens on the item, so the sheet over it goes.
+    setSheet(undefined)
     setCommentingOn(decision.id)
   }
   const discuss = () => {
@@ -156,7 +161,7 @@ function Ready({ prRef, pr, review, sortError, focus, onProgress }: { prRef: PrR
     { hotkey: 'Mod+K', callback: () => setPaletteOpen((o) => !o), options: { ignoreInputs: false, preventDefault: true } },
     {
       hotkey: 'Escape',
-      callback: () => (commentingOn ? setCommentingOn(undefined) : setChatOpen(false)),
+      callback: () => (commentingOn ? setCommentingOn(undefined) : sheet ? setSheet(undefined) : setChatOpen(false)),
       options: { ignoreInputs: false },
     },
   ])
@@ -239,6 +244,7 @@ function Ready({ prRef, pr, review, sortError, focus, onProgress }: { prRef: PrR
           ticket={done?.opinion.ticketNote || undefined}
           onSelect={select}
         />
+        <FileSheetContext value={{ open: setSheet }}>
         <main key={item.key} className="min-w-0 flex-1 overflow-y-auto">
           {item.kind === 'architecture' ? (
             <ArchitectureView
@@ -267,6 +273,17 @@ function Ready({ prRef, pr, review, sortError, focus, onProgress }: { prRef: PrR
             />
           )}
         </main>
+        </FileSheetContext>
+        {sheet && (
+          <FileSheet
+            key={sheet.path}
+            prRef={prRef}
+            pr={pr}
+            target={sheet}
+            findings={done ? { all: done.opinion.decisions.flatMap((d) => d.findings).filter((f) => done.states[f.id] !== 'dismissed'), states: done.states } : undefined}
+            onClose={() => setSheet(undefined)}
+          />
+        )}
         {chatOpen && decision && <ChatPanel key={decision.id} prRef={prRef} headSha={pr.headSha} decision={decision} focus={chatFocus} />}
       </div>
       <FooterHints />

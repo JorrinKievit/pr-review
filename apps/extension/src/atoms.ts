@@ -1,4 +1,4 @@
-import { type AskTarget, type DecisionState, type Draft, type FindingState, type PrRef, ReviewRpcs } from '@pr-review/domain'
+import { type AskTarget, type DecisionState, type Draft, type FindingState, type PrRef, ReviewRpcs, type Side } from '@pr-review/domain'
 import { portClientProtocol } from '@pr-review/native-messaging'
 import { Effect, Layer, Stream } from 'effect'
 import { Atom, AtomRpc } from 'effect/reactivity'
@@ -38,6 +38,10 @@ export const makeAtoms = (client: Client) => {
     return client.runtime
       .atom(Effect.flatMap(rpc, (c) => c('GetFilePatch', { ref, mergeBase, headSha, path, ...(previous ? { previous } : {}) })))
       .pipe(Atom.setIdleTTL('5 minutes'))
+  })
+  const fileView = Atom.family((key: string) => {
+    const { ref, mergeBase, headSha, path, previous, side, line } = JSON.parse(key) as { ref: PrRef; mergeBase: string; headSha: string; path: string; previous?: string; side: Side; line: number }
+    return client.runtime.atom(Effect.flatMap(rpc, (c) => c('GetFileView', { ref, mergeBase, headSha, path, ...(previous ? { previous } : {}), side, line }))).pipe(Atom.setIdleTTL('5 minutes'))
   })
   // Short-lived: its media links expire after five minutes, so opening it again reads it again.
   const descriptions = Atom.family((key: string) => client.runtime.atom(Effect.flatMap(rpc, (c) => c('GetDescription', { ref: parse(key) }))).pipe(Atom.setIdleTTL('10 seconds')))
@@ -103,6 +107,9 @@ export const makeAtoms = (client: Client) => {
     reviewAtom: (ref: PrRef, headSha: string) => review(`${refKey(ref)}@${headSha}`),
     /** `previous` is the path before the PR moved the file. */
     patchAtom: (ref: PrRef, mergeBase: string, headSha: string, path: string, previous?: string) => patch(JSON.stringify({ ref, mergeBase, headSha, path, previous })),
+    /** A cited file for the file sheet, as a patch: see `GetFileView`. `previous` is the path before the PR moved it. */
+    fileViewAtom: (ref: PrRef, mergeBase: string, headSha: string, path: string, previous: string | undefined, side: Side, line: number) =>
+      fileView(JSON.stringify({ ref, mergeBase, headSha, path, previous, side, line })),
     stackAtom: (ref: PrRef) => stack(refKey(ref)),
     stateAtom: client.runtime.fn((a: { ref: PrRef; headSha: string; decisionId: string; state: DecisionState | null }) =>
       Effect.flatMap(rpc, (c) => c('SetState', a)),

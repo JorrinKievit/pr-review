@@ -15,7 +15,8 @@ A panel that opens a cited file on its cited line, from the evidence lines on a 
 | Keys | esc closes the comment box, then the sheet, then the chat panel. j and k close the sheet and move. a and p judge the item behind it. |
 | Header | Path and line, which finding cited it, a ref label (at head, before the change, not changed by this PR), Open on GitHub, close. |
 | Companion | One RPC, GetFileView: ref, mergeBase, headSha, path, side, line. The companion decides between the full-context diff and the plain file, and windows big files. Full-context patches cache next to the existing ones. |
-| Same file twice | A second citation on an open file scrolls, no reload. |
+| Same file twice | A second citation on an open file scrolls, no reload: the file in view stays up until the new read lands, unless the new line is outside its window. |
+| Renamed files | The sheet is asked for with the file's old path, so the diff pairs the rename and the old side reads at the old path. |
 | Stack evidence | A citation's `pr` field picks the head from the stack entries; another PR's file opens at that head as a plain file. |
 
 ## Shape

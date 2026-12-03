@@ -125,6 +125,7 @@ export const relay = (native: NativeConnect, pages: OnConnectLike, settings: Eff
         PoolStatus: () => call((c) => c.PoolStatus()),
         GetPr: (p) => call((c) => c.GetPr(p)),
         GetFilePatch: (p) => call((c) => c.GetFilePatch(p)),
+        GetFileView: (p) => call((c) => c.GetFileView(p)),
         Sort: (p) => stream((c) => c.Sort(p)),
         Review: (p) => stream((c) => c.Review(p)),
         Prepare: (p) => call((c) => c.Prepare(p)),
